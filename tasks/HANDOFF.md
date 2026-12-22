@@ -1,13 +1,14 @@
-# Handoff — bhpan-for-mac (state at 2026-12-22 ~23:55, v0.3.1)
+# Handoff — bhpan-for-mac (state at 2026-12-23 ~00:20, v0.3.2)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD `db1312b` (fix: behavioural enablement probe, v0.3.1).
-3. `./scripts/verify.sh` (73 tests, 3 suites) — green at handoff.
+2. `git log --oneline -5` → HEAD `docs: ...` after v0.3.2 (probe authoritative, `--probe-domain` hook).
+3. `./scripts/verify.sh` (74 tests, 3 suites) — green at handoff.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
-   GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests.
+   GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless check:
+   `dist/BHPan.app/Contents/MacOS/BHPanApp --probe-domain` prints `plist=… probe=…` with no UI.
 
 ## What works (verified live earlier)
 
@@ -28,15 +29,20 @@ Resume checklist for a fresh session (profile `macos-swift`, repo
   `CacheAnalyzer` (allocated bytes via lstat of cached metadata paths — no cloud tree walk),
   disk free, session expiry, version.
 
-## Open issue being fixed at handoff
+## Open issue status (enablement probe)
 
 User report: **"app shows 'Enable in System Settings' even when it's already enabled"**.
-The `Domains.plist` `Enabled` flag can disagree with the live switch. v0.3.1 adds a
-behavioural probe (`FinderLocation.probeEnabled()`, root enumeration; `-2011` = disabled) with
-plist fallback, polled every 3 s + triggered by `refreshDomainStatus()`. **Not yet verified
-in the running app** — next session should verify carefully (ask the user first, or verify by
-unit logic / CLI probe). Also double-check the menu-bar item and onboarding status react to a
-flip without restart (the 1 s monitor was already in v0.3).
+The `Domains.plist` `Enabled` flag can disagree with the live switch. v0.3.1 added a
+behavioural probe (`FinderLocation.probeEnabled()`, root enumeration; `-2011` = disabled)
+with plist fallback, polled every 3 s + triggered by `refreshDomainStatus()`.
+
+v0.3.2 (this session): probe verified headless via `BHPanApp --probe-domain`
+(`plist=true probe=true`, 0.4 s); `domainDisabled` from `getUserVisibleURL` now also
+counts as false; the 1 s monitor no longer lets a stale plist overwrite a conclusive
+probe (`BHPanShared.resolvedEnabled`, tested). **Still not verified in a running app**:
+the disabled direction flipping the UI live, and onboarding/menu-bar reacting to the
+System Settings switch without restart. Verify with the user's consent (or leave until
+the user confirms the report is fixed).
 
 ## Pending / next steps (backlog)
 
@@ -54,7 +60,8 @@ flip without restart (the 1 s monitor was already in v0.3).
 
 ```
 ./scripts/verify.sh
-./scripts/build_app.sh          # → dist/BHPan.app + dist/BHPan-0.3.1.zip
+./scripts/build_app.sh          # → dist/BHPan.app + dist/BHPan-0.3.2.zip
+dist/BHPan.app/Contents/MacOS/BHPanApp --probe-domain   # headless: plist=… probe=…
 BHPAN_HOME=/tmp/bhpan-x .build/debug/bhpan status
 fileproviderctl dump | grep -A8 bhpan
 plutil -p ~/Library/Application\ Support/FileProvider/com.anthonyrm.bhpan.fileprovider/Domains.plist

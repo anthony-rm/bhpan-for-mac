@@ -248,3 +248,23 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
 - `BHPanShared.domainEnabled(domainIdentifier:plistURL:)` extracted + unit tested (xml/binary/missing).
 - 73 tests in 3 suites pass; dist/BHPan-0.3.1.zip built (not launched — GUI test instances
   disturbed the user; do UI checks only with the user's consent or headless).
+
+## 2026-12-23 (v0.3.2) — probe verified headless, probe made authoritative
+
+- Headless hook added: `BHPanApp --probe-domain` (no UI, exits immediately) prints
+  `plist=<bool> probe=<bool|nil>` using the production `FinderLocation.probeEnabledBlocking()`
+  (same code path as `probeEnabled()`). Live result with the domain enabled:
+  `plist=true probe=true` in 0.4 s. A bare (unentitled) CLI binary cannot call
+  `getUserVisibleURL` ("Couldn’t communicate with a helper application", 4097) — the probe
+  only works inside the app bundle, which is what the app uses.
+- Bug found while auditing the probe: if `getUserVisibleURL` itself fails with -2011
+  (`domainDisabled`), the old code returned nil and fell back to the (possibly stale) plist.
+  Now the URL error is checked for `domainDisabled` and yields `false`.
+- Bug found in the 1 s monitor: non-probe ticks re-read the plist and overwrote a
+  conclusive `true` probe with a stale `Enabled=false`. Now the probe result
+  (`probedEnabled`) is authoritative once conclusive; the plist is only consulted while
+  the probe is nil (`BHPanShared.resolvedEnabled(probe:plist:)`, unit tested:
+  probe beats disagreeing plist both ways, nil falls back).
+- 74 tests in 3 suites pass; dist/BHPan-0.3.2.zip built.
+- Not live-verified: the disabled direction (-2011 → false) and the UI flipping without
+  restart when the System Settings switch is toggled (needs the running app + user's consent).

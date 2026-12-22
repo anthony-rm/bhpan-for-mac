@@ -115,4 +115,11 @@ struct DomainPlistTests {
         #expect(!BHPanShared.domainEnabled(domainIdentifier: "bhpan", plistURL: dir.appendingPathComponent("missing.plist")))
         try? FileManager.default.removeItem(at: dir)
     }
+
+    @Test func probeOverridesStalePlist() {
+        #expect(BHPanShared.resolvedEnabled(probe: true, plist: false))
+        #expect(!BHPanShared.resolvedEnabled(probe: false, plist: true))
+        #expect(BHPanShared.resolvedEnabled(probe: nil, plist: true))
+        #expect(!BHPanShared.resolvedEnabled(probe: nil, plist: false))
+    }
 }

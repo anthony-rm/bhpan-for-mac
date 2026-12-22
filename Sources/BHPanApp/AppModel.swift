@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     private var monitorTask: Task<Void, Never>?
     private var cacheScanRunning = false
     private var enabledProbeRunning = false
+    private var probedEnabled: Bool?
     private var client: BHPanClient?
 
     var onStatusChange: (() -> Void)?
@@ -102,13 +103,9 @@ final class AppModel: ObservableObject {
     private func monitorTick(tick: Int) async {
         if tick % 3 == 0 {
             await refreshEnabledState()
-        } else {
-            let plistEnabled = FinderLocation.isEnabled()
-            if plistEnabled != domainEnabled {
-                domainEnabled = plistEnabled
-                updateStatus(statusLine())
-                onStatusChange?()
-            }
+        } else if probedEnabled == nil {
+            // The plist can be stale; once the behavioural probe is conclusive it wins.
+            applyEnabledState(FinderLocation.isEnabled())
         }
         let snapshot = activityStore.snapshot()
         if snapshot != activity {
@@ -271,12 +268,7 @@ final class AppModel: ObservableObject {
     // MARK: - Finder location
 
     func refreshDomainStatus() {
-        let plistEnabled = FinderLocation.isEnabled()
-        if plistEnabled != domainEnabled {
-            domainEnabled = plistEnabled
-            updateStatus(statusLine())
-            onStatusChange?()
-        }
+        applyEnabledState(BHPanShared.resolvedEnabled(probe: probedEnabled, plist: FinderLocation.isEnabled()))
         Task { await refreshEnabledState() }
     }
 
@@ -287,12 +279,15 @@ final class AppModel: ObservableObject {
         enabledProbeRunning = true
         defer { enabledProbeRunning = false }
         let probed = await FinderLocation.probeEnabled()
-        let enabled = probed ?? FinderLocation.isEnabled()
-        if enabled != domainEnabled {
-            domainEnabled = enabled
-            updateStatus(statusLine())
-            onStatusChange?()
-        }
+        probedEnabled = probed
+        applyEnabledState(BHPanShared.resolvedEnabled(probe: probed, plist: FinderLocation.isEnabled()))
+    }
+
+    private func applyEnabledState(_ enabled: Bool) {
+        guard enabled != domainEnabled else { return }
+        domainEnabled = enabled
+        updateStatus(statusLine())
+        onStatusChange?()
     }
 
     private func statusLine() -> String {

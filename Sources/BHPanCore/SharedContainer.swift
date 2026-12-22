@@ -28,6 +28,13 @@ public enum BHPanShared {
               let record = root[domainIdentifier] as? [String: Any] else { return false }
         return (record["Enabled"] as? Bool) ?? false
     }
+
+    /// Resolves the location state from the behavioural probe (authoritative when
+    /// conclusive) and the persisted plist flag (only a fallback: it can lag or
+    /// disagree with the live System Settings switch).
+    public static func resolvedEnabled(probe: Bool?, plist: Bool) -> Bool {
+        probe ?? plist
+    }
 }
 
 /// Refreshes the OAuth session while serialising across processes (app + Finder extension).

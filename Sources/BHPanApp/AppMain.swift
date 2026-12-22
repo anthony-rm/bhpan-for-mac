@@ -14,6 +14,13 @@ enum BHPanAppMain {
             _ = semaphore.wait(timeout: .now() + 15)
             return
         }
+        // Diagnostics hook: report enablement signals without creating any UI.
+        if CommandLine.arguments.contains("--probe-domain") {
+            let plist = FinderLocation.isEnabled()
+            let probed = FinderLocation.probeEnabledBlocking()
+            print("plist=\(plist) probe=\(probed.map(String.init) ?? "nil")")
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         Self.delegate = delegate

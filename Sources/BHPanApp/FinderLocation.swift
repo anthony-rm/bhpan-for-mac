@@ -65,28 +65,49 @@ enum FinderLocation {
     /// nil when the state cannot be determined (no domain, auth error, other failures).
     /// This is the authoritative enablement signal; the plist read is only a fallback.
     static func probeEnabled() async -> Bool? {
-        guard let url = await rootURL() else { return nil }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool?, Never>) in
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool?, Never>) in
             DispatchQueue.global(qos: .utility).async {
-                var result: Bool?
-                var coordError: NSError?
-                let coordinator = NSFileCoordinator()
-                coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
-                    do {
-                        _ = try FileManager.default.contentsOfDirectory(atPath: readURL.path)
-                        result = true
-                    } catch {
-                        let ns = error as NSError
-                        if ns.domain == NSFileProviderErrorDomain && ns.code == -2011 { result = false }
-                    }
-                }
-                if result == nil, let coordError {
-                    let ns = coordError as NSError
-                    if ns.domain == NSFileProviderErrorDomain && ns.code == -2011 { result = false }
-                }
-                continuation.resume(returning: result)
+                continuation.resume(returning: probeEnabledBlocking())
             }
         }
+    }
+
+    /// Blocking form of `probeEnabled()`: resolves the visible root and enumerates it
+    /// under file coordination. Also used by the headless `--probe-domain` hook.
+    static func probeEnabledBlocking() -> Bool? {
+        guard let manager else { return nil }
+        let semaphore = DispatchSemaphore(value: 0)
+        var root: URL?
+        var urlError: NSError?
+        manager.getUserVisibleURL(for: .rootContainer) { url, error in
+            root = url
+            urlError = error as NSError?
+            semaphore.signal()
+        }
+        _ = semaphore.wait(timeout: .now() + 10)
+        if let urlError, isDomainDisabled(urlError) { return false }
+        guard let url = root else { return nil }
+
+        var result: Bool?
+        var coordError: NSError?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+            do {
+                _ = try FileManager.default.contentsOfDirectory(atPath: readURL.path)
+                result = true
+            } catch {
+                let ns = error as NSError
+                if isDomainDisabled(ns) { result = false }
+            }
+        }
+        if result == nil, let coordError, isDomainDisabled(coordError) {
+            result = false
+        }
+        return result
+    }
+
+    private static func isDomainDisabled(_ error: NSError) -> Bool {
+        error.domain == NSFileProviderErrorDomain && error.code == NSFileProviderError.Code.domainDisabled.rawValue
     }
 
     /// Opens System Settings → General → Login Items & Extensions (File Providers live there).
