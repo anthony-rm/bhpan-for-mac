@@ -69,6 +69,16 @@ public actor BHPanClient: RemoteAPI {
         return result
     }
 
+    public func quota() async throws -> QuotaInfo {
+        let data = try await send("GET", "/quota/user")
+        struct Raw: Decodable {
+            let allocated: Int64
+            let used: Int64
+        }
+        let raw = try JSONDecoder().decode(Raw.self, from: data)
+        return QuotaInfo(allocated: raw.allocated, used: raw.used)
+    }
+
     // MARK: - Directory operations
 
     public func listDir(docid: String) async throws -> [DirEntry] {

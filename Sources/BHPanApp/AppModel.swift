@@ -16,6 +16,11 @@ final class AppModel: ObservableObject {
     @Published var lastError: String?
     @Published var lastSync: Date?
     @Published var domainEnabled = false
+    @Published var quota: QuotaInfo?
+    @Published var activity = ActivityState()
+    @Published var cacheStats: CacheStats?
+    @Published var diskFree: Int64?
+    @Published var diskTotal: Int64?
     @Published var onboardingStep = 0
     @Published var showPasswordLogin = false
     // Login form state lives on the model: this CLT ships no SwiftUI State macro plugin.
@@ -28,8 +33,11 @@ final class AppModel: ObservableObject {
     private let sessionStore: SessionStore
     private let configStore: ConfigStore
     private let stateStore: SyncStateStore
+    private let activityStore: ActivityStore
     private var stateFile: SyncStateFile
     private var syncTask: Task<Void, Never>?
+    private var monitorTask: Task<Void, Never>?
+    private var cacheScanRunning = false
     private var client: BHPanClient?
 
     var onStatusChange: (() -> Void)?
@@ -49,6 +57,7 @@ final class AppModel: ObservableObject {
         self.sessionStore = sessionStore
         self.configStore = configStore
         self.stateStore = stateStore
+        self.activityStore = ActivityStore(paths: paths)
         self.config = config
         self.localRootText = config.localRoot
         self.session = session
@@ -60,6 +69,7 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
+        startMonitoring()
         if session != nil {
             Task { await bootstrapLoggedIn() }
         } else {
@@ -75,6 +85,70 @@ final class AppModel: ObservableObject {
     private func updateStatus(_ text: String) {
         statusText = text
         onStatusChange?()
+    }
+
+    // MARK: - Live monitoring (location toggle, transfers, quota, cache)
+
+    func startMonitoring() {
+        monitorTask?.cancel()
+        monitorTask = Task { [weak self] in
+            var tick = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.monitorTick(tick: tick)
+                tick += 1
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    private func monitorTick(tick: Int) async {
+        let enabled = FinderLocation.isEnabled()
+        if enabled != domainEnabled {
+            domainEnabled = enabled
+            updateStatus(statusLine())
+            onStatusChange?()
+        }
+        let snapshot = activityStore.snapshot()
+        if snapshot != activity {
+            activity = snapshot
+        }
+        if tick % 15 == 0 { await refreshQuota() }
+        if tick % 30 == 5 { await refreshCacheStats() }
+        if tick % 30 == 10 { refreshDiskSpace() }
+    }
+
+    func refreshQuota() async {
+        guard let session else {
+            quota = nil
+            return
+        }
+        if client == nil {
+            client = BHPanClient(session: session, store: sessionStore)
+        }
+        if let fresh = try? await client?.quota() {
+            quota = fresh
+        }
+    }
+
+    func refreshCacheStats() async {
+        guard !cacheScanRunning else { return }
+        cacheScanRunning = true
+        defer { cacheScanRunning = false }
+        let root = await FinderLocation.rootURL()
+        let index = MetadataIndex(fileURL: paths.metadataFile)
+        let stats = await CacheAnalyzer.analyze(index: index, locationRoot: root, metadataFile: paths.metadataFile)
+        cacheStats = stats
+    }
+
+    func refreshDiskSpace() {
+        guard let values = try? URL(fileURLWithPath: realHome()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]) else { return }
+        diskFree = values.volumeAvailableCapacityForImportantUsage
+        diskTotal = Int64(values.volumeTotalCapacity ?? 0)
+    }
+
+    var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     }
 
     // MARK: - Auth
@@ -140,6 +214,9 @@ final class AppModel: ObservableObject {
         client = nil
         libraries = []
         enabledIds = []
+        quota = nil
+        cacheStats = nil
+        activity = ActivityState()
         config.enabledLibraryIds = []
         try? configStore.save(config)
         if oldSession != nil {
@@ -173,6 +250,11 @@ final class AppModel: ObservableObject {
         refreshDomainStatus()
         onLoggedIn?()
         updateStatus(statusLine())
+        Task {
+            await refreshQuota()
+            await refreshCacheStats()
+            refreshDiskSpace()
+        }
         if config.mirrorEnabled { startSyncLoop() }
     }
 

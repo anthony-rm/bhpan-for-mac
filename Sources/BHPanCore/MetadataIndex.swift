@@ -171,4 +171,11 @@ public actor MetadataIndex {
         out += descendants(of: id)
         return out
     }
+
+    public func allRecords() -> [FinderItemRecord] {
+        ensureLoaded()
+        return Array(items.values)
+    }
+
+    public var metadataFilePath: URL { fileURL }
 }

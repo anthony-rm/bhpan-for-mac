@@ -23,6 +23,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onStatusChange = { [weak self] in self?.refreshStatusItem() }
         model.start()
         refreshStatusItem()
+        // Dev hook for screenshots: BHPAN_OPEN_SETTINGS=1 jumps straight to settings (logged in) or step 3.
+        if ProcessInfo.processInfo.environment["BHPAN_OPEN_SETTINGS"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                if self.model.session != nil {
+                    self.showSettings()
+                } else {
+                    self.model.onboardingStep = 3
+                    self.showOnboarding()
+                }
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -50,6 +62,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let status = NSMenuItem(title: model.statusText, action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
+        if let quota = model.quota, quota.allocated > 0 {
+            let used = Fmt.bytes(quota.used)
+            let total = Fmt.bytes(quota.allocated)
+            let text = L10n.t("云盘已用 \(used) / \(total)（\(Fmt.percent(quota.fraction))）",
+                              "Drive: \(used) of \(total) used (\(Fmt.percent(quota.fraction)))")
+            let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        if !model.activity.active.isEmpty {
+            let downloads = model.activity.active.filter { $0.kind == .download }.count
+            let uploads = model.activity.active.count - downloads
+            let text = L10n.t("正在传输：\(downloads) 下载 · \(uploads) 上传",
+                              "Transferring: \(downloads) down · \(uploads) up")
+            let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
         menu.addItem(.separator())
         if model.session == nil {
             menu.addItem(item(L10n.t("登录…", "Sign in…"), #selector(showLogin)))
@@ -64,9 +94,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item(L10n.t("设置…", "Settings…"), #selector(showSettings)))
             menu.addItem(.separator())
         }
-        let quit = item(L10n.t("退出 bhpan", "Quit bhpan"), #selector(NSApplication.terminate(_:)))
+        let quit = item(L10n.t("退出 bhpan", "Quit bhpan"), #selector(quitApp))
         quit.keyEquivalent = "q"
         menu.addItem(quit)
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
     }
 
     private func item(_ title: String, _ action: Selector) -> NSMenuItem {

@@ -141,18 +141,22 @@ struct OnboardingView: View {
                     .foregroundColor(model.domainEnabled ? .green : .orange)
                 Text(model.domainEnabled
                      ? L10n.t("北航云盘已显示在位置中", "bhpan is available under Locations")
-                     : L10n.t("请在系统设置中启用 bhpan", "Turn on bhpan in System Settings"))
+                     : L10n.t("还需要在系统设置中开启一次", "One switch needs to be turned on in System Settings"))
             }
             if !model.domainEnabled {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.t("系统设置 → 通用 → 登录项与扩展 → 文件提供程序", "System Settings → General → Login Items & Extensions → File Providers"))
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L10n.t(
+                        "1. 点击下方「打开系统设置」。\n2. 在「通用 → 登录项与扩展」的列表里找到 bhpan，打开它旁边的开关（系统语言为法语时该面板叫 « Général → Ouverture »）。\n3. 回到这个窗口：状态会自动变为已启用，无需重启应用。",
+                        "1. Click “Open System Settings” below.\n2. In “General → Login Items & Extensions”, find bhpan in the list and turn on the switch next to it.\n3. Come back to this window: the status turns enabled by itself, no app restart needed."))
                         .font(.callout)
-                        .foregroundColor(.secondary)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
                     Button(L10n.t("打开系统设置", "Open System Settings")) {
                         model.openExtensionsSettings()
                     }
+                    .controlSize(.large)
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
             Spacer()
             HStack {

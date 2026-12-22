@@ -112,6 +112,7 @@ actor FileProviderBackend {
     let store: SessionStore
     let configStore: ConfigStore
     let index: MetadataIndex
+    let activity: ActivityStore
 
     private var client: BHPanClient?
     private var clientAccountToken: String = ""
@@ -123,6 +124,7 @@ actor FileProviderBackend {
         self.store = SessionStore(paths: paths)
         self.configStore = ConfigStore(paths: paths)
         self.index = MetadataIndex(fileURL: paths.metadataFile)
+        self.activity = ActivityStore(paths: paths)
     }
 
     static func debugLog(_ paths: BHPanPaths, _ message: String) {
@@ -226,7 +228,14 @@ actor FileProviderBackend {
         }
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
-        _ = try await api.download(docid: record.id, to: tmp)
+        let transfer = activity.begin(kind: .download, name: record.name, size: record.size)
+        do {
+            _ = try await api.download(docid: record.id, to: tmp)
+        } catch {
+            activity.end(transfer, ok: false)
+            throw error
+        }
+        activity.end(transfer, ok: true)
         var fresh = record
         if let attrs = try? FileManager.default.attributesOfItem(atPath: tmp.path),
            let size = (attrs[.size] as? NSNumber)?.int64Value {
@@ -269,7 +278,15 @@ actor FileProviderBackend {
         }
         guard let contentsURL else { throw NSFileProviderError(.cannotSynchronize) }
         let size = (try? FileManager.default.attributesOfItem(atPath: contentsURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-        let uploaded = try await api.upload(parent: parentId, name: name, existingDocId: nil, fileURL: contentsURL, length: size)
+        let transfer = activity.begin(kind: .upload, name: name, size: size)
+        let uploaded: UploadedFile
+        do {
+            uploaded = try await api.upload(parent: parentId, name: name, existingDocId: nil, fileURL: contentsURL, length: size)
+        } catch {
+            activity.end(transfer, ok: false)
+            throw error
+        }
+        activity.end(transfer, ok: true)
         let record = FinderItemRecord(id: uploaded.docid, parentId: parentId, name: name, isDir: false, size: uploaded.size,
                                       rev: uploaded.rev, modified: Date().timeIntervalSince1970, kind: .file)
         await index.set([record])
@@ -292,7 +309,15 @@ actor FileProviderBackend {
         guard let contentsURL else { return record }
         let api = try currentClient()
         let size = (try? FileManager.default.attributesOfItem(atPath: contentsURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-        let uploaded = try await api.upload(parent: record.parentId, name: record.name, existingDocId: record.id, fileURL: contentsURL, length: size)
+        let transfer = activity.begin(kind: .upload, name: record.name, size: size)
+        let uploaded: UploadedFile
+        do {
+            uploaded = try await api.upload(parent: record.parentId, name: record.name, existingDocId: record.id, fileURL: contentsURL, length: size)
+        } catch {
+            activity.end(transfer, ok: false)
+            throw error
+        }
+        activity.end(transfer, ok: true)
         record.rev = uploaded.rev
         record.size = uploaded.size
         record.modified = Date().timeIntervalSince1970

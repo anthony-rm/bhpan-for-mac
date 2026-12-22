@@ -84,6 +84,13 @@ selective libraries, conflict copies, a CLI, and honest sync state.
 - [x] Task 26: Live verification: app adds domain, root/library enumeration, 19.8 MB materialization, action rules evaluated, overwrite upload API; test artifacts cleaned
 - [x] Task 27: Docs updated (README, intent, evidence) + 66 unit tests green
 
+## v3 — onboarding help, live status, info dashboard
+
+- [x] Task 30: exact numbered System Settings instructions in onboarding + settings hint; auto-detect toggle via 1 s polling (no restart)
+- [x] Task 31: fix Quit menu item (target/action so NSMenu enables it)
+- [x] Task 32: quota via `/quota/user`, transfer ledger from extension (`activity.json`), local cache stats, disk free, session expiry, version
+- [x] Task 33: Settings + menu bar show quota and active transfers; 72 tests green; live screenshots verified
+
 ### Phase 5: Ship
 - [x] Task 13: README, AGENTS.md, intent doc, CI workflow, LICENSE, initial commits
 

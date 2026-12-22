@@ -9,6 +9,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 22) {
                 accountSection
                 finderSection
+                activitySection
+                storageSection
                 librariesSection
                 mirrorSection
                 languageSection
@@ -17,7 +19,14 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minWidth: 640, minHeight: 500)
-        .onAppear { model.refreshDomainStatus() }
+        .onAppear {
+            model.refreshDomainStatus()
+            Task {
+                await model.refreshQuota()
+                await model.refreshCacheStats()
+                model.refreshDiskSpace()
+            }
+        }
     }
 
     private var accountSection: some View {
@@ -29,6 +38,17 @@ struct SettingsView: View {
                 Spacer()
                 Button(L10n.t("退出登录", "Sign out")) {
                     model.logout()
+                }
+            }
+            if let quota = model.quota, quota.allocated > 0 {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: quota.fraction)
+                        .progressViewStyle(.linear)
+                        .frame(maxWidth: 360)
+                    Text(L10n.t("云盘已用 \(Fmt.bytes(quota.used)) / \(Fmt.bytes(quota.allocated))（\(Fmt.percent(quota.fraction))）",
+                                "Drive: \(Fmt.bytes(quota.used)) of \(Fmt.bytes(quota.allocated)) used (\(Fmt.percent(quota.fraction)))"))
+                        .font(.callout)
+                        .foregroundColor(.secondary)
                 }
             }
         }
@@ -59,6 +79,87 @@ struct SettingsView: View {
                     model.signalFinderRefresh()
                 }
             }
+            if !model.domainEnabled {
+                Text(L10n.t("在「系统设置 → 通用 → 登录项与扩展」中打开 bhpan 的开关；状态会自动更新。",
+                            "Turn on bhpan in System Settings → General → Login Items & Extensions; the status updates automatically."))
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private var activitySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("传输", "Transfers"))
+                .font(.headline)
+            let active = model.activity.active
+            let recent = Array(model.activity.recent.prefix(5))
+            if active.isEmpty && recent.isEmpty {
+                Text(L10n.t("暂无传输", "No transfers yet"))
+                    .foregroundColor(.secondary)
+            }
+            ForEach(active) { record in
+                HStack(spacing: 8) {
+                    Image(systemName: record.kind == .download ? "arrow.down.circle" : "arrow.up.circle")
+                        .foregroundColor(.accentColor)
+                    Text(record.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    if record.size > 0 {
+                        Text(Fmt.bytes(record.size))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            ForEach(recent) { record in
+                HStack(spacing: 8) {
+                    Image(systemName: record.ok == true ? "checkmark.circle" : "xmark.circle")
+                        .foregroundColor(record.ok == true ? .green : .red)
+                    Text(record.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    if record.size > 0 {
+                        Text(Fmt.bytes(record.size))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Text(Fmt.clock(record.startedDate))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    private var storageSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("存储", "Storage"))
+                .font(.headline)
+            if let stats = model.cacheStats {
+                statRow(L10n.t("本机已下载", "Downloaded locally"),
+                        "\(stats.downloadedFiles) \(L10n.t("个文件", "files")) · \(Fmt.bytes(stats.downloadedBytes))")
+                statRow(L10n.t("已索引条目", "Indexed entries"), "\(stats.records)")
+                statRow(L10n.t("元数据缓存", "Metadata cache"), Fmt.bytes(stats.metadataBytes))
+            }
+            if let free = model.diskFree, let total = model.diskTotal, total > 0 {
+                statRow(L10n.t("磁盘可用", "Disk free"), "\(Fmt.bytes(free)) / \(Fmt.bytes(total))")
+            }
+            if let session = model.session {
+                statRow(L10n.t("登录令牌有效至", "Session valid until"), Fmt.dateTime(session.expiresAt))
+            }
+            statRow(L10n.t("版本", "Version"), model.appVersion)
+        }
+    }
+
+    private func statRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value)
+                .foregroundColor(.secondary)
         }
     }
 

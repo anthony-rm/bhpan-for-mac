@@ -11,7 +11,8 @@ A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDri
 - **Dataless files**: everything starts cloud-only (Finder shows the cloud/download badge); opening a file downloads it, `Remove Download` frees the local copy. Size and dates come from the server.
 - **Finder actions** (right-click / toolbar): **下载到本机 / Download Now** (file or the whole folder subtree) and **移除本地副本 / Remove Download**.
 - **Uploads and edits** from Finder: create files/folders, save changes in place (overwrite upload keeping the same docid), delete files/folders. Remote changes show up when a folder is refreshed/re-opened.
-- **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → choose libraries → enable the Finder location.
+- **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → choose libraries → enable the Finder location, with exact step-by-step instructions for the System Settings switch.
+- **Live dashboard** (updates every second, no restart): Finder-location enabled state, drive quota (used / allocated from `/quota/user`), current downloads/uploads and the last transfers, downloaded files & bytes on disk, metadata cache size, disk free space, session expiry, version.
 - **Optional local mirror** (off by default): two-way folder sync with conflict copies and baseline-safe deletions (the original engine; available in Settings and through `bhpan sync`).
 - **CLI** sharing the login: `bhpan ls`, `download`, `upload`, `mkdir`, `rm`, `sync`, `status`, `whoami`.
 - **Zero third-party dependencies** — Swift package, Foundation + Security + FileProvider + AppKit/SwiftUI. macOS 13+.
@@ -28,10 +29,10 @@ open /Applications/BHPan.app
 
 1. Sign in with **通过浏览器登录** (default) or 学号 + 密码.
 2. Pick libraries to show in Finder.
-3. Enable **bhpan** in **系统设置 → 通用 → 登录项与扩展 → 文件提供程序** (the onboarding has an *Open System Settings* button; macOS starts new FileProvider domains disabled until switched on).
+3. Click **Open System Settings** (it opens the right pane), find **bhpan** in the list and turn on its switch. The app notices the change by itself within a second — no restart.
 4. Open Finder → sidebar **Locations → 北航云盘**.
 
-The menu-bar cloud icon shows state (`exclamationmark.icloud` when the location is not enabled yet or an error occurred). *Open in Finder*, *Refresh Finder*, *Settings…*, *Quit* live in its menu.
+The menu-bar cloud icon shows state (`exclamationmark.icloud` when the location is not enabled yet or an error occurred). Its menu shows the drive usage and running transfers, plus *Open in Finder*, *Refresh Finder*, *Settings…*, *Quit*.
 
 Optional CLI:
 
@@ -56,7 +57,7 @@ bhpan sync --root "我的文档库/安泰_73246201/some-folder" --dest ~/some-fo
 | Rename / move | Not supported yet — Finder shows an error and keeps the old name/path |
 | Library toggle in Settings | Signals the extension; the Finder view updates on refresh |
 
-State lives in `~/Library/Application Support/BHPan/` (`session.json` 0600, `config.json`, `metadata.json`, `fp-debug.log`, plus `sync-state.json` for the mirror). The signed app and extension share the login; token refreshes are serialised across processes (`session.lock`) so a refresh in the extension never breaks the app or vice versa.
+State lives in `~/Library/Application Support/BHPan/` (`session.json` 0600, `config.json`, `metadata.json`, `activity.json` transfer ledger, `fp-debug.log`, plus `sync-state.json` for the mirror). The signed app and extension share the login; token refreshes are serialised across processes (`session.lock`) so a refresh in the extension never breaks the app or vice versa.
 
 Mirror sync (optional, off by default) keeps the original conflict-copy behaviour: both-changed keeps a `name (conflict …).ext` copy, deletions require a baseline match, local deletions go to the Trash.
 

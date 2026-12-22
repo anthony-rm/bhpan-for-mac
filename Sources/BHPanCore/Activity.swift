@@ -1,0 +1,228 @@
+import Foundation
+import Darwin
+
+public struct QuotaInfo: Codable, Equatable, Sendable {
+    public var allocated: Int64
+    public var used: Int64
+
+    public init(allocated: Int64, used: Int64) {
+        self.allocated = allocated
+        self.used = used
+    }
+
+    public var fraction: Double {
+        guard allocated > 0 else { return 0 }
+        return min(max(Double(used) / Double(allocated), 0), 1)
+    }
+}
+
+// MARK: - Transfer activity (written by the FileProvider extension, read by the app)
+
+public enum TransferKind: String, Codable, Sendable {
+    case download
+    case upload
+}
+
+public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var kind: TransferKind
+    public var name: String
+    public var size: Int64
+    public var startedAt: Double
+    public var endedAt: Double?
+    public var ok: Bool?
+
+    public init(id: String = UUID().uuidString, kind: TransferKind, name: String, size: Int64,
+                startedAt: Double = Date().timeIntervalSince1970, endedAt: Double? = nil, ok: Bool? = nil) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.size = size
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.ok = ok
+    }
+
+    public var startedDate: Date { Date(timeIntervalSince1970: startedAt) }
+    public var endedDate: Date? { endedAt.map { Date(timeIntervalSince1970: $0) } }
+}
+
+public struct ActivityState: Codable, Equatable, Sendable {
+    public var active: [TransferRecord] = []
+    public var recent: [TransferRecord] = []
+
+    public init(active: [TransferRecord] = [], recent: [TransferRecord] = []) {
+        self.active = active
+        self.recent = recent
+    }
+}
+
+/// Cross-process transfer ledger: the extension registers downloads/uploads while they
+/// run; the app polls `snapshot()` to show live activity. Backed by a small JSON file
+/// guarded with `flock` so two extension instances cannot clobber each other.
+public final class ActivityStore: @unchecked Sendable {
+    public static let maxRecent = 20
+    public static let staleAfter: Double = 900
+
+    private let paths: BHPanPaths
+
+    public init(paths: BHPanPaths = .standard()) {
+        self.paths = paths
+    }
+
+    public func begin(kind: TransferKind, name: String, size: Int64) -> String {
+        let record = TransferRecord(kind: kind, name: name, size: max(size, 0))
+        mutate { state in
+            state.active.append(record)
+        }
+        return record.id
+    }
+
+    public func end(_ id: String, ok: Bool) {
+        mutate { state in
+            guard let index = state.active.firstIndex(where: { $0.id == id }) else { return }
+            var record = state.active.remove(at: index)
+            record.endedAt = Date().timeIntervalSince1970
+            record.ok = ok
+            state.recent.insert(record, at: 0)
+            if state.recent.count > Self.maxRecent {
+                state.recent = Array(state.recent.prefix(Self.maxRecent))
+            }
+        }
+    }
+
+    public func snapshot() -> ActivityState {
+        var result = ActivityState()
+        withLock {
+            var state = loadUnlocked()
+            pruneStale(&state)
+            result = state
+        }
+        return result
+    }
+
+    private func mutate(_ body: (inout ActivityState) -> Void) {
+        withLock {
+            var state = loadUnlocked()
+            pruneStale(&state)
+            body(&state)
+            saveUnlocked(state)
+        }
+    }
+
+    private func pruneStale(_ state: inout ActivityState) {
+        let cutoff = Date().timeIntervalSince1970 - Self.staleAfter
+        let stale = state.active.filter { $0.startedAt < cutoff }
+        guard !stale.isEmpty else { return }
+        state.active.removeAll { $0.startedAt < cutoff }
+        for var record in stale {
+            record.endedAt = record.endedAt ?? Date().timeIntervalSince1970
+            record.ok = false
+            state.recent.insert(record, at: 0)
+        }
+        if state.recent.count > Self.maxRecent {
+            state.recent = Array(state.recent.prefix(Self.maxRecent))
+        }
+    }
+
+    private var fileURL: URL { paths.root.appendingPathComponent("activity.json") }
+    private var lockURL: URL { paths.root.appendingPathComponent("activity.lock") }
+
+    private func withLock(_ body: () -> Void) {
+        try? FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
+        if fd >= 0 { _ = flock(fd, LOCK_EX) }
+        defer {
+            if fd >= 0 {
+                flock(fd, LOCK_UN)
+                close(fd)
+            }
+        }
+        body()
+    }
+
+    private func loadUnlocked() -> ActivityState {
+        let decoder = JSONDecoder()
+        guard let data = try? Data(contentsOf: fileURL),
+              let state = try? decoder.decode(ActivityState.self, from: data) else { return ActivityState() }
+        return state
+    }
+
+    private func saveUnlocked(_ state: ActivityState) {
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+}
+
+// MARK: - Local cache statistics
+
+public struct CacheStats: Equatable, Sendable {
+    public var records: Int = 0
+    public var files: Int = 0
+    public var downloadedFiles: Int = 0
+    public var downloadedBytes: Int64 = 0
+    public var metadataBytes: Int64 = 0
+    public var scannedAt: Double = 0
+
+    public init(records: Int = 0, files: Int = 0, downloadedFiles: Int = 0, downloadedBytes: Int64 = 0,
+                metadataBytes: Int64 = 0, scannedAt: Double = 0) {
+        self.records = records
+        self.files = files
+        self.downloadedFiles = downloadedFiles
+        self.downloadedBytes = downloadedBytes
+        self.metadataBytes = metadataBytes
+        self.scannedAt = scannedAt
+    }
+}
+
+public enum CacheAnalyzer {
+    /// Bytes actually allocated on disk for `path` (0 for dataless FileProvider placeholders).
+    public static func allocatedBytes(atPath path: String) -> Int64 {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return 0 }
+        return Int64(info.st_blocks) * 512
+    }
+
+    /// Walks the cached metadata and stats every known file under `locationRoot`
+    /// (stat only — never enumerates the cloud directory, so no API traffic).
+    public static func analyze(index: MetadataIndex, locationRoot: URL?, metadataFile: URL) async -> CacheStats {
+        let records = await index.allRecords()
+        var stats = CacheStats(records: records.count, scannedAt: Date().timeIntervalSince1970)
+        stats.metadataBytes = (try? FileManager.default.attributesOfItem(atPath: metadataFile.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard let locationRoot else { return stats }
+        var byId: [String: FinderItemRecord] = [:]
+        for record in records { byId[record.id] = record }
+        for record in records where !record.isDir && record.kind == .file {
+            stats.files += 1
+            guard let url = resolvePath(record, byId: byId, root: locationRoot) else { continue }
+            let allocated = allocatedBytes(atPath: url.path)
+            if allocated > 0 {
+                stats.downloadedFiles += 1
+                stats.downloadedBytes += allocated
+            }
+        }
+        return stats
+    }
+
+    private static func resolvePath(_ record: FinderItemRecord, byId: [String: FinderItemRecord], root: URL) -> URL? {
+        var components = [record.name]
+        var current = record
+        var seen = Set<String>()
+        var steps = 0
+        while steps < 64 {
+            steps += 1
+            guard seen.insert(current.id).inserted else { return nil }
+            if let category = FinderIdentifiers.asCategory(current.parentId) {
+                components.append(category.folderName)
+                var url = root
+                for component in components.reversed() { url.appendPathComponent(component) }
+                return url
+            }
+            guard let parent = byId[current.parentId] else { return nil }
+            components.append(parent.name)
+            current = parent
+        }
+        return nil
+    }
+}

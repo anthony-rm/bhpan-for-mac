@@ -208,3 +208,31 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
 - Custom-action invocation by clicking in Finder (registration + activation rules
   verified with `fileproviderctl evaluate`; handler uses `requestDownload` / `evictItem`).
 - Rename/move (intentionally unsupported, returns an error).
+
+
+## 2026-12-22 (v0.3) — usability fixes + live info
+
+- Onboarding step 3 now shows numbered instructions (Open System Settings → find bhpan →
+  turn switch on → return; state updates by itself). Screenshot verified (zh):
+  `1. 点击下方「打开系统设置」。 2. 在「通用 → 登录项与扩展」的列表里找到 bhpan，打开它旁边的开关… 3. 回到这个窗口：状态会自动变为已启用，无需重启应用。`
+  The button target URL `x-apple.systempreferences:com.apple.LoginItems-Settings.extension`
+  was verified to open System Settings → Général → Ouverture with the list entry
+  `bhpan — Fournisseur de fichiers`.
+- Location state is polled every second (`FinderLocation.isEnabled()` reads the
+  Domains.plist flag), so enabling in System Settings flips the row/menu status without
+  restarting the app.
+- Quit menu item fixed: it previously used `NSApplication.terminate(_:)` with the
+  AppDelegate as target (AppDelegate does not implement it → item disabled). Now
+  `#selector(quitApp)` → `NSApp.terminate(nil)` with target self.
+- `/api/efast/v1/quota/user` probe (read-only, user session): `{"allocated":214748364800,
+  "used":10728072395}` → 200 GB / 9.99 GB. `BHPanClient.quota()` decodes it.
+- Settings dashboard verified by screenshot: account + quota bar
+  (`云盘已用 10.73 GB / 200.00 GB (5.0%)` style — custom formatter so decimals do not
+  follow the French system locale in a Chinese UI), Finder status, Transfers (empty
+  state), Storage rows (downloaded files/bytes, indexed entries, metadata cache, disk
+  free, session expiry, version 0.3.0).
+- Transfer ledger: extension records begin/end of `fetchContents` downloads and
+  `create/modify` uploads in `activity.json` (flock + 15-min stale pruning); app polls
+  it every second. Unit-tested (active→recent, persistence, pruning, cap, quota
+  decoding, cache analyzer path resolution + allocated-byte accounting).
+- `scripts/verify.sh`: 72 tests in 2 suites pass. `scripts/build_app.sh` → 0.3.0.
