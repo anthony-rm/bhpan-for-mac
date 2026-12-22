@@ -160,6 +160,10 @@ actor FileProviderBackend {
         }
     }
 
+    nonisolated func log(_ message: String) {
+        Self.debugLog(BHPanPaths.standard(), message)
+    }
+
     private func currentClient() throws -> BHPanClient {
         guard let session = store.load(), !session.accessToken.isEmpty else {
             let exists = FileManager.default.fileExists(atPath: store.paths.sessionFile.path)
@@ -238,8 +242,9 @@ actor FileProviderBackend {
     /// Refresh the cached children of a container (root, category, library or folder).
     func children(of container: String) async throws -> [FinderItemRecord] {
         if container == FinderIdentifiers.root {
+            let links = shareLinkStore.load()
             var records = LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
-            if !shareLinkStore.load().isEmpty {
+            if !links.isEmpty {
                 records.append(linksRootRecord())
             }
             await index.setChildren(of: FinderIdentifiers.root, records: records)
@@ -402,14 +407,14 @@ actor FileProviderBackend {
         return (tmp, record)
     }
 
-    /// Returns (newItemsOrUpdated, deletedIds, nextAnchor) for change enumeration.
+    /// Returns (changedItems, deletedIds, nextAnchor) for change enumeration.
     func changes(of container: String) async throws -> (updated: [FinderItemRecord], deleted: [String], anchor: String) {
-        let old = Set(await index.children(of: container).map(\.id))
+        let previous = Dictionary(uniqueKeysWithValues: await index.children(of: container).map { ($0.id, $0) })
         let fresh = try await children(of: container)
-        let newIds = Set(fresh.map(\.id))
-        let deleted = Array(old.subtracting(newIds))
-        let anchor = "1:\(Int(Date().timeIntervalSince1970))"
-        return (fresh, deleted, anchor)
+        let freshById = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0) })
+        let updated = fresh.filter { previous[$0.id] != $0 }
+        let deleted = previous.keys.filter { freshById[$0] == nil }
+        return (updated, deleted, BHPanEnumerator.anchorNow())
     }
 
     // MARK: Write
@@ -564,8 +569,14 @@ final class BHPanEnumerator: NSObject, NSFileProviderEnumerator {
 
     func invalidate() {}
 
+    static func anchorNow() -> String {
+        "1:\(Int(Date().timeIntervalSince1970))"
+    }
+
+    /// Must advance whenever content may have changed: the daemon compares this with the
+    /// anchor it last persisted and only calls `enumerateChanges` when they differ.
     func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
-        completionHandler(NSFileProviderSyncAnchor(Data("1".utf8)))
+        completionHandler(NSFileProviderSyncAnchor(Data(Self.anchorNow().utf8)))
     }
 
     var containerKey: String {
@@ -585,6 +596,7 @@ final class BHPanEnumerator: NSObject, NSFileProviderEnumerator {
                 observer.didEnumerate(items)
                 observer.finishEnumerating(upTo: nil)
             } catch {
+                backend.log("enumerateItems key=\(key) error=\(error)")
                 observer.finishEnumeratingWithError(fpMapError(error))
             }
         }
@@ -603,6 +615,7 @@ final class BHPanEnumerator: NSObject, NSFileProviderEnumerator {
                 }
                 observer.finishEnumeratingChanges(upTo: NSFileProviderSyncAnchor(Data(change.anchor.utf8)), moreComing: false)
             } catch {
+                backend.log("enumerateChanges key=\(key) error=\(error)")
                 observer.finishEnumeratingWithError(fpMapError(error))
             }
         }

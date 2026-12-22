@@ -30,6 +30,32 @@ enum BHPanAppMain {
             }
             return
         }
+        if CommandLine.arguments.contains("--probe-root") {
+            _ = NSApplication.shared
+            let manager = FinderLocation.manager
+            let sem1 = DispatchSemaphore(value: 0)
+            manager?.signalEnumerator(for: .rootContainer) { error in
+                print("signal:", error?.localizedDescription ?? "ok")
+                sem1.signal()
+            }
+            _ = sem1.wait(timeout: .now() + 10)
+            Thread.sleep(forTimeInterval: 2)
+            let sem2 = DispatchSemaphore(value: 0)
+            manager?.getUserVisibleURL(for: .rootContainer) { url, error in
+                print("visible:", url?.path ?? "nil", error?.localizedDescription ?? "")
+                if let url {
+                    var coordError: NSError?
+                    NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+                        let names = (try? FileManager.default.contentsOfDirectory(atPath: readURL.path)) ?? []
+                        print("entries:", names.sorted())
+                    }
+                    if let coordError { print("coord error:", coordError.localizedDescription) }
+                }
+                sem2.signal()
+            }
+            _ = sem2.wait(timeout: .now() + 15)
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         Self.delegate = delegate
