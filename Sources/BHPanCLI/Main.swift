@@ -1,0 +1,370 @@
+import Foundation
+import BHPanCore
+import Darwin
+
+struct CliError: Error, LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+enum Cli {
+    static let valueOptions: Set<String> = ["--root", "--dest", "--account", "--password", "--server", "--interval"]
+
+    @main
+    struct Entry {
+        static func main() async {
+            let args = Array(CommandLine.arguments.dropFirst())
+            do {
+                try await dispatch(args)
+            } catch {
+                FileHandle.standardError.write(Data("错误: \(error.localizedDescription)\n".utf8))
+                exit(1)
+            }
+        }
+    }
+
+    static func dispatch(_ args: [String]) async throws {
+        guard let command = args.first else {
+            printUsage()
+            return
+        }
+        let rest = Array(args.dropFirst())
+        switch command {
+        case "login": try await login(rest)
+        case "logout":
+            SessionStore().clear()
+            print("已退出登录")
+        case "status": try status()
+        case "whoami": try await whoami()
+        case "ls": try await ls(rest)
+        case "mkdir": try await mkdir(rest)
+        case "upload": try await upload(rest)
+        case "download": try await download(rest)
+        case "rm": try await rm(rest)
+        case "sync": try await sync(rest)
+        case "help", "--help", "-h": printUsage()
+        default:
+            printUsage()
+            throw CliError(message: "未知命令: \(command)")
+        }
+    }
+
+    // MARK: - Argument helpers
+
+    static func parse(_ args: [String]) -> (positionals: [String], options: [String: String], flags: Set<String>) {
+        var positionals: [String] = []
+        var options: [String: String] = [:]
+        var flags: Set<String> = []
+        var index = 0
+        while index < args.count {
+            let arg = args[index]
+            if arg.hasPrefix("--") {
+                if valueOptions.contains(arg), index + 1 < args.count {
+                    options[arg] = args[index + 1]
+                    index += 2
+                    continue
+                }
+                flags.insert(arg)
+                index += 1
+            } else if arg.hasPrefix("-"), arg.count > 1 {
+                flags.insert(arg)
+                index += 1
+            } else {
+                positionals.append(arg)
+                index += 1
+            }
+        }
+        return (positionals, options, flags)
+    }
+
+    // MARK: - Session
+
+    static func requireSession() throws -> (session: UserSession, paths: BHPanPaths, store: SessionStore) {
+        let paths = BHPanPaths.standard()
+        let store = SessionStore(paths: paths)
+        guard let session = store.load() else {
+            throw CliError(message: "尚未登录，请先运行 `bhpan login`")
+        }
+        return (session, paths, store)
+    }
+
+    // MARK: - Commands
+
+    static func login(_ args: [String]) async throws {
+        let parsed = parse(args)
+        let server = parsed.options["--server"] ?? AuthFlow.defaultServer
+        let session: UserSession
+        if parsed.flags.contains("--browser") {
+            session = try await AuthFlow.browserLogin(server: server) { url in
+                print("已打开浏览器；若未打开，请手动访问:\n\(url.absoluteString)")
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                process.arguments = [url.absoluteString]
+                try? process.run()
+            }
+        } else {
+            let account = parsed.options["--account"] ?? prompt("学号: ")
+            guard !account.isEmpty else { throw CliError(message: "缺少学号") }
+            let password: String
+            if let provided = parsed.options["--password"] ?? ProcessInfo.processInfo.environment["BHPAN_PASSWORD"] {
+                password = provided
+            } else {
+                password = String(cString: getpass("密码: "))
+            }
+            guard !password.isEmpty else { throw CliError(message: "缺少密码") }
+            session = try await AuthFlow.passwordLogin(server: server, account: account, password: password)
+        }
+        var final = session
+        if final.account.isEmpty {
+            let client = BHPanClient(session: final)
+            if let library = try? await client.libraries(.personal).first {
+                final.account = library.name
+            }
+        }
+        try SessionStore().save(final)
+        print("已登录 \(final.account) @ \(final.server)")
+    }
+
+    static func status() throws {
+        let paths = BHPanPaths.standard()
+        let config = ConfigStore(paths: paths).load()
+        let state = SyncStateStore(paths: paths).load()
+        print("数据目录: \(paths.root.path)")
+        if let session = SessionStore(paths: paths).load() {
+            let formatter = ISO8601DateFormatter()
+            print("账号: \(session.account)")
+            print("服务器: \(session.server)")
+            print("令牌到期: \(formatter.string(from: session.expiresAt))")
+        } else {
+            print("未登录")
+        }
+        print("同步文件夹: \(config.expandedLocalRoot)")
+        print("启用的文档库: \(config.enabledLibraryIds.count)")
+        print("同步状态: \(state.libraries.count) 个文档库, \(state.libraries.values.reduce(0) { $0 + $1.entries.count }) 个条目")
+    }
+
+    static func whoami() async throws {
+        let (session, _, store) = try requireSession()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        print("账号: \(session.account)")
+        for category in LibraryCategory.allCases {
+            let count = libraries.filter { $0.category == category }.count
+            print("\(category.folderName): \(count)")
+        }
+    }
+
+    static func ls(_ args: [String]) async throws {
+        let parsed = parse(args)
+        let (session, _, store) = try requireSession()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        guard let target = parsed.positionals.first else {
+            for category in LibraryCategory.allCases {
+                let libs = libraries.filter { $0.category == category }
+                guard !libs.isEmpty else { continue }
+                print("\(category.folderName)/")
+                for lib in libs {
+                    print("  \(lib.name)")
+                }
+            }
+            return
+        }
+        let resolver = RemotePathResolver(libraries: libraries, api: client)
+        let resolved = try await resolver.resolve(target)
+        if resolved.isDir {
+            let entries = try await client.listDir(docid: resolved.docid)
+            if parsed.flags.contains("--json") {
+                let payload = entries.map { entry -> [String: Any] in
+                    ["name": entry.name, "docid": entry.docid, "isDir": entry.isDir, "size": entry.size,
+                     "rev": entry.rev, "modified": ISO8601DateFormatter().string(from: entry.modified)]
+                }
+                print(String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+            } else {
+                for entry in entries {
+                    let size = entry.isDir ? "-" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
+                    print("\(entry.isDir ? "d" : "-")  \(size)\t\(entry.name)")
+                }
+            }
+        } else {
+            print(target)
+        }
+    }
+
+    static func mkdir(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard parsed.positionals.count == 2 else { throw CliError(message: "用法: bhpan mkdir <父目录> <名称>") }
+        let (session, _, store) = try requireSession()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        let resolver = RemotePathResolver(libraries: libraries, api: client)
+        let parent = try await resolver.resolve(parsed.positionals[0])
+        guard parent.isDir else { throw CliError(message: "父路径不是目录") }
+        let docid = try await client.createDir(parent: parent.docid, name: parsed.positionals[1])
+        print(docid)
+    }
+
+    static func upload(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard parsed.positionals.count == 2 else { throw CliError(message: "用法: bhpan upload <本地文件> <远端目录>") }
+        let (session, _, store) = try requireSession()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        let resolver = RemotePathResolver(libraries: libraries, api: client)
+        let localURL = URL(fileURLWithPath: (parsed.positionals[0] as NSString).expandingTildeInPath)
+        let attributes = try FileManager.default.attributesOfItem(atPath: localURL.path)
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        let parent = try await resolver.resolve(parsed.positionals[1])
+        guard parent.isDir else { throw CliError(message: "远端目标不是目录") }
+        let uploaded = try await client.upload(parent: parent.docid, name: localURL.lastPathComponent, existingDocId: nil, fileURL: localURL, length: size)
+        print("已上传 \(uploaded.name) (\(uploaded.size) B) \(uploaded.docid)")
+    }
+
+    static func download(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard let remote = parsed.positionals.first else { throw CliError(message: "用法: bhpan download <远端文件> [本地路径]") }
+        let (session, paths, store) = try requireSession()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        let resolver = RemotePathResolver(libraries: libraries, api: client)
+        let resolved = try await resolver.resolve(remote)
+        guard !resolved.isDir else { throw CliError(message: "不支持下载整个目录，请使用 sync") }
+        let destination: URL
+        if parsed.positionals.count > 1 {
+            destination = URL(fileURLWithPath: (parsed.positionals[1] as NSString).expandingTildeInPath)
+        } else {
+            destination = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent((remote as NSString).lastPathComponent)
+        }
+        try paths.ensureTempDir()
+        let temporary = paths.tempDir.appendingPathComponent(UUID().uuidString)
+        let length = try await client.download(docid: resolved.docid, to: temporary)
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+        do {
+            try fm.moveItem(at: temporary, to: destination)
+        } catch {
+            try fm.copyItem(at: temporary, to: destination)
+            try? fm.removeItem(at: temporary)
+        }
+        print("已下载 \(destination.path) (\(length) B)")
+    }
+
+    static func rm(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard let remote = parsed.positionals.first else { throw CliError(message: "用法: bhpan rm <远端路径>") }
+        let (session, _, store) = try requireSession()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        let resolver = RemotePathResolver(libraries: libraries, api: client)
+        let resolved = try await resolver.resolve(remote)
+        if resolved.isDir {
+            try await client.deleteDir(docid: resolved.docid)
+        } else {
+            try await client.deleteFile(docid: resolved.docid)
+        }
+        print("已删除 \(remote)")
+    }
+
+    static func sync(_ args: [String]) async throws {
+        let parsed = parse(args)
+        let (session, paths, store) = try requireSession()
+        let config = ConfigStore(paths: paths).load()
+        let stateStore = SyncStateStore(paths: paths)
+        var stateFile = stateStore.load()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        let engine = SyncEngine()
+        let watch = parsed.flags.contains("--watch")
+
+        if let root = parsed.options["--root"] {
+            guard let dest = parsed.options["--dest"] else {
+                throw CliError(message: "--root 需要配合 --dest <本地目录>")
+            }
+            let resolver = RemotePathResolver(libraries: libraries, api: client)
+            let resolved = try await resolver.resolve(root)
+            guard resolved.isDir else { throw CliError(message: "同步根必须是目录") }
+            let localDir = URL(fileURLWithPath: (dest as NSString).expandingTildeInPath, isDirectory: true)
+            try FileManager.default.createDirectory(at: localDir, withIntermediateDirectories: true)
+            var libraryState = stateFile.libraries[resolved.docid] ?? LibrarySyncState(libraryId: resolved.docid)
+            libraryState.localPath = localDir.path
+            let fs = RealFileSystem(root: localDir, tempDirectory: paths.tempDir)
+            let report = await engine.sync(rootDocid: resolved.docid, localDir: localDir, state: &libraryState, api: client, fs: fs)
+            stateFile.libraries[resolved.docid] = libraryState
+            try stateStore.save(stateFile)
+            printReport(label: root, report: report, json: parsed.flags.contains("--json"))
+            return
+        }
+
+        var targets = libraries.filter { config.enabledLibraryIds.contains($0.id) }
+        if targets.isEmpty {
+            targets = libraries.filter { $0.category == .personal }
+        }
+        guard !targets.isEmpty else { throw CliError(message: "没有启用的文档库；用 `bhpan login` 后打开 App 选择，或使用 --root/--dest") }
+
+        repeat {
+            for library in targets {
+                let localDir = URL(fileURLWithPath: config.expandedLocalRoot)
+                    .appendingPathComponent(library.category.folderName, isDirectory: true)
+                    .appendingPathComponent(PathRules.sanitizeComponent(library.name), isDirectory: true)
+                try FileManager.default.createDirectory(at: localDir, withIntermediateDirectories: true)
+                var libraryState = stateFile.libraries[library.id] ?? LibrarySyncState(libraryId: library.id)
+                libraryState.localPath = localDir.path
+                let fs = RealFileSystem(root: localDir, tempDirectory: paths.tempDir)
+                let report = await engine.sync(rootDocid: library.id, localDir: localDir, state: &libraryState, api: client, fs: fs)
+                stateFile.libraries[library.id] = libraryState
+                try stateStore.save(stateFile)
+                printReport(label: "\(library.category.folderName)/\(library.name)", report: report, json: parsed.flags.contains("--json"))
+            }
+            if !watch { break }
+            try await Task.sleep(nanoseconds: UInt64(max(config.syncIntervalSeconds, 5) * 1_000_000_000))
+        } while true
+    }
+
+    static func printReport(label: String, report: SyncReport, json: Bool) {
+        if json {
+            let payload: [String: Any] = [
+                "root": label, "localRoot": report.localRoot, "downloaded": report.downloaded,
+                "uploaded": report.uploaded, "deletedRemote": report.deletedRemote,
+                "deletedLocal": report.deletedLocal, "conflicts": report.conflicts, "errors": report.errors,
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
+                print(String(decoding: data, as: UTF8.self))
+            }
+            return
+        }
+        print("\(label): 下载 \(report.downloaded) · 上传 \(report.uploaded) · 删除远端 \(report.deletedRemote) · 删除本地 \(report.deletedLocal) · 冲突 \(report.conflicts)")
+        for error in report.errors {
+            print("  ! \(error)")
+        }
+    }
+
+    static func prompt(_ text: String) -> String {
+        print(text, terminator: "")
+        return readLine()?.trimmingCharacters(in: .whitespaces) ?? ""
+    }
+
+    static func printUsage() {
+        print("""
+        bhpan — 北航云盘命令行
+
+        用法: bhpan <命令> [参数]
+
+          login [--browser] [--account 学号] [--server URL]
+                                登录（默认学号+密码；--browser 走浏览器统一认证）
+          logout                退出登录
+          whoami                显示账号与文档库数量
+          status                显示配置与同步状态
+          ls [路径] [--json]    列出文档库或目录
+          mkdir <父目录> <名称>  新建目录
+          upload <本地文件> <远端目录>
+          download <远端文件> [本地路径]
+          rm <远端路径>
+          sync [--root <远端目录> --dest <本地目录>] [--watch] [--json]
+                                同步已启用的文档库；或同步指定目录到本地
+
+        路径示例: 我的文档库/安泰_73246201/notes/  （裸路径默认在个人文档库内解析）
+        数据目录: 默认 ~/Library/Application Support/BHPan，可用 BHPAN_HOME 覆盖
+        """)
+    }
+}
