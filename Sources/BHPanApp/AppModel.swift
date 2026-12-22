@@ -15,6 +15,9 @@ final class AppModel: ObservableObject {
     @Published var statusText: String
     @Published var lastError: String?
     @Published var lastSync: Date?
+    @Published var domainEnabled = false
+    @Published var onboardingStep = 0
+    @Published var showPasswordLogin = false
     // Login form state lives on the model: this CLT ships no SwiftUI State macro plugin.
     @Published var loginAccount = ""
     @Published var loginPassword = ""
@@ -32,6 +35,7 @@ final class AppModel: ObservableObject {
     var onStatusChange: (() -> Void)?
     var onNeedsLogin: (() -> Void)?
     var onLoggedIn: (() -> Void)?
+    var onOnboardingFinished: (() -> Void)?
 
     init() {
         let paths = BHPanPaths.standard()
@@ -50,13 +54,20 @@ final class AppModel: ObservableObject {
         self.session = session
         self.stateFile = stateStore.load()
         self.enabledIds = Set(config.enabledLibraryIds)
-        self.statusText = session == nil ? "未登录" : "准备同步"
+        L10n.apply(config.language)
+        self.domainEnabled = FinderLocation.isEnabled()
+        self.statusText = session == nil ? L10n.t("未登录", "Signed out") : L10n.t("准备就绪", "Ready")
     }
 
     func start() {
         if session != nil {
             Task { await bootstrapLoggedIn() }
         } else {
+            onboardingStep = 0
+            // Dev hook: BHPAN_ONBOARD_STEP=1|2|3 opens the onboarding at that step (screenshots/tests).
+            if let raw = ProcessInfo.processInfo.environment["BHPAN_ONBOARD_STEP"], let step = Int(raw) {
+                onboardingStep = min(max(step, 0), 3)
+            }
             onNeedsLogin?()
         }
     }
@@ -117,11 +128,13 @@ final class AppModel: ObservableObject {
         try sessionStore.save(final)
         self.session = final
         await bootstrapLoggedIn()
+        if onboardingStep == 1 { onboardingStep = 2 }
     }
 
     func logout() {
         syncTask?.cancel()
         syncTask = nil
+        let oldSession = session
         sessionStore.clear()
         session = nil
         client = nil
@@ -129,7 +142,11 @@ final class AppModel: ObservableObject {
         enabledIds = []
         config.enabledLibraryIds = []
         try? configStore.save(config)
-        updateStatus("未登录")
+        if oldSession != nil {
+            Task { await FinderLocation.remove(); await MainActor.run { self.refreshDomainStatus() } }
+        }
+        updateStatus(L10n.t("未登录", "Signed out"))
+        onboardingStep = 0
         onNeedsLogin?()
     }
 
@@ -147,9 +164,16 @@ final class AppModel: ObservableObject {
             enabledIds = Set(initial)
             try? configStore.save(config)
         }
+        do {
+            _ = try await FinderLocation.addIfNeeded()
+        } catch {
+            lastError = error.localizedDescription
+        }
+        FinderLocation.signalChange()
+        refreshDomainStatus()
         onLoggedIn?()
-        updateStatus("准备同步")
-        startSyncLoop()
+        updateStatus(statusLine())
+        if config.mirrorEnabled { startSyncLoop() }
     }
 
     func refreshLibraries() async {
@@ -161,7 +185,57 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Finder location
+
+    func refreshDomainStatus() {
+        domainEnabled = FinderLocation.isEnabled()
+        updateStatus(statusLine())
+    }
+
+    private func statusLine() -> String {
+        if session == nil { return L10n.t("未登录", "Signed out") }
+        if !domainEnabled { return L10n.t("在系统设置中启用", "Enable in System Settings") }
+        return L10n.t("Finder 中可用", "Available in Finder")
+    }
+
+    func openFinderLocation() {
+        Task {
+            if let url = await FinderLocation.rootURL() {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    func openExtensionsSettings() {
+        FinderLocation.openExtensionsSettings()
+    }
+
+    func signalFinderRefresh() {
+        FinderLocation.signalChange()
+        updateStatus(L10n.t("已刷新", "Refreshed"))
+    }
+
+    func finishLibrariesStep() {
+        onboardingStep = 3
+        FinderLocation.signalChange()
+        refreshDomainStatus()
+        Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            refreshDomainStatus()
+        }
+    }
+
+    func finishOnboarding() {
+        refreshDomainStatus()
+        onboardingStep = 0
+        onOnboardingFinished?()
+    }
+
     // MARK: - Config
+
+    func isEnabled(_ library: Library) -> Bool {
+        enabledIds.contains(library.id)
+    }
 
     func setLibrary(_ library: Library, enabled: Bool) {
         if enabled {
@@ -171,7 +245,29 @@ final class AppModel: ObservableObject {
         }
         config.enabledLibraryIds = Array(enabledIds).sorted()
         try? configStore.save(config)
-        triggerSync()
+        FinderLocation.signalChange()
+    }
+
+    func setLanguage(_ raw: String) {
+        config.language = raw
+        L10n.apply(raw)
+        try? configStore.save(config)
+        objectWillChange.send()
+        updateStatus(statusLine())
+        onStatusChange?()
+    }
+
+    func setMirrorEnabled(_ enabled: Bool) {
+        config.mirrorEnabled = enabled
+        try? configStore.save(config)
+        if enabled {
+            startSyncLoop()
+        } else {
+            syncTask?.cancel()
+            syncTask = nil
+            syncing = false
+            updateStatus(statusLine())
+        }
     }
 
     func setLocalRoot(_ path: String) {
@@ -202,7 +298,7 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    // MARK: - Sync
+    // MARK: - Mirror sync (optional, off by default)
 
     func startSyncLoop() {
         syncTask?.cancel()
@@ -218,6 +314,7 @@ final class AppModel: ObservableObject {
     }
 
     func triggerSync() {
+        guard config.mirrorEnabled else { return }
         Task { [weak self] in
             await self?.runSyncCycle()
         }
@@ -228,21 +325,21 @@ final class AppModel: ObservableObject {
         if paused {
             syncTask?.cancel()
             syncTask = nil
-            updateStatus("已暂停")
+            updateStatus(L10n.t("已暂停", "Paused"))
         } else {
             startSyncLoop()
         }
     }
 
     func runSyncCycle() async {
-        guard let client, !syncing, !paused else { return }
+        guard config.mirrorEnabled, let client, !syncing, !paused else { return }
         let targets = libraries.filter { enabledIds.contains($0.id) }
         guard !targets.isEmpty else {
-            updateStatus("未选择文档库")
+            updateStatus(L10n.t("未选择文档库", "No libraries selected"))
             return
         }
         syncing = true
-        updateStatus("同步中…")
+        updateStatus(L10n.t("同步中…", "Syncing…"))
         defer {
             syncing = false
             onStatusChange?()
@@ -260,7 +357,7 @@ final class AppModel: ObservableObject {
                 let fs = RealFileSystem(root: localDir, tempDirectory: paths.tempDir)
                 let report = await engine.sync(rootDocid: library.id, localDir: localDir, state: &libraryState, api: client, fs: fs) { [weak self] progress in
                     guard progress.phase == .transferring else { return }
-                    let text = "同步中 \(progress.done)/\(progress.total)"
+                    let text = "\(L10n.t("同步中", "Syncing")) \(progress.done)/\(progress.total)"
                     Task { @MainActor [weak self] in
                         self?.updateStatus(text)
                     }
@@ -277,10 +374,10 @@ final class AppModel: ObservableObject {
             lastError = nil
             let formatter = DateFormatter()
             formatter.dateFormat = "HH:mm"
-            updateStatus("已同步 \(formatter.string(from: Date()))")
+            updateStatus(L10n.t("已同步 \(formatter.string(from: Date()))", "Synced \(formatter.string(from: Date()))"))
         } else {
             lastError = cycleErrors.first
-            updateStatus("同步出错: \(cycleErrors.count)")
+            updateStatus(L10n.t("同步出错: \(cycleErrors.count)", "Sync errors: \(cycleErrors.count)"))
         }
     }
 }

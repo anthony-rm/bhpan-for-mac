@@ -1,0 +1,589 @@
+import Foundation
+import FileProvider
+import UniformTypeIdentifiers
+import BHPanCore
+
+// Entry point in this target is `_NSExtensionMain` (see Package.swift linker settings);
+// main.swift only exists because SwiftPM requires a source file at that path.
+
+enum FPAction {
+    static let download = "com.anthonyrm.bhpan.action.download"
+    static let evict = "com.anthonyrm.bhpan.action.evict"
+}
+
+func fpMapError(_ error: Error) -> Error {
+    if let api = error as? APIError {
+        if api.status == 401 { return NSFileProviderError(.notAuthenticated) }
+        if let code = api.code, [404006, 403024, 404002006, 400002015].contains(code) {
+            return NSFileProviderError(.noSuchItem)
+        }
+        if api.status == 0 || api.status >= 500 { return NSFileProviderError(.serverUnreachable) }
+        let ns = NSError(domain: NSCocoaErrorDomain, code: NSXPCConnectionReplyInvalid, userInfo: [NSUnderlyingErrorKey: api])
+        return ns
+    }
+    let ns = error as NSError
+    if ns.domain == NSURLErrorDomain { return NSFileProviderError(.serverUnreachable) }
+    if ns.domain == NSFileProviderErrorDomain { return ns }
+    return error
+}
+
+// MARK: - Item
+
+final class BHPanItem: NSObject, NSFileProviderItem {
+    let record: FinderItemRecord
+    let rootName: String?
+
+    init(record: FinderItemRecord, rootName: String? = nil) {
+        self.record = record
+        self.rootName = rootName
+        super.init()
+    }
+
+    static func root(named name: String) -> BHPanItem {
+        let record = FinderItemRecord(id: FinderIdentifiers.root, parentId: FinderIdentifiers.root, name: name,
+                                      isDir: true, size: -1, rev: "root", modified: 0, kind: .category)
+        return BHPanItem(record: record, rootName: name)
+    }
+
+    var itemIdentifier: NSFileProviderItemIdentifier {
+        record.id == FinderIdentifiers.root ? .rootContainer : NSFileProviderItemIdentifier(record.id)
+    }
+
+    var parentItemIdentifier: NSFileProviderItemIdentifier {
+        if record.id == FinderIdentifiers.root { return .rootContainer }
+        if record.parentId == FinderIdentifiers.root { return .rootContainer }
+        return NSFileProviderItemIdentifier(record.parentId)
+    }
+
+    var filename: String {
+        if let rootName { return rootName }
+        return record.name
+    }
+
+    var contentType: UTType {
+        if record.isDir { return .folder }
+        let ext = (record.name as NSString).pathExtension
+        if let type = UTType(filenameExtension: ext) { return type }
+        return .data
+    }
+
+    var capabilities: NSFileProviderItemCapabilities {
+        switch record.kind {
+        case .category:
+            return [.allowsReading, .allowsContentEnumerating]
+        case .library:
+            return [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems]
+        case .folder:
+            return [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems, .allowsDeleting, .allowsRenaming]
+        case .file:
+            return [.allowsReading, .allowsWriting, .allowsDeleting, .allowsRenaming]
+        }
+    }
+
+    var documentSize: NSNumber? {
+        record.isDir || record.size < 0 ? nil : NSNumber(value: record.size)
+    }
+
+    var contentModificationDate: Date? {
+        record.modified > 0 ? record.modifiedDate : nil
+    }
+
+    var itemVersion: NSFileProviderItemVersion {
+        let content = Data((record.rev.isEmpty ? "0" : record.rev).utf8)
+        let metadata = Data("\(record.rev)|\(record.name)|\(record.parentId)|\(record.isDir ? "d" : "f")".utf8)
+        return NSFileProviderItemVersion(contentVersion: content, metadataVersion: metadata)
+    }
+
+    var contentPolicy: NSFileProviderContentPolicy {
+        .downloadLazily
+    }
+
+    var userInfo: [AnyHashable: Any]? {
+        if record.kind == .category { return ["canDownload": false, "canEvict": false] }
+        return ["canDownload": true, "canEvict": true]
+    }
+}
+
+// MARK: - Backend
+
+actor FileProviderBackend {
+    let domain: NSFileProviderDomain
+    let paths: BHPanPaths
+    let store: SessionStore
+    let configStore: ConfigStore
+    let index: MetadataIndex
+
+    private var client: BHPanClient?
+    private var clientAccountToken: String = ""
+
+    init(domain: NSFileProviderDomain) {
+        self.domain = domain
+        let paths = BHPanPaths.standard()
+        self.paths = paths
+        self.store = SessionStore(paths: paths)
+        self.configStore = ConfigStore(paths: paths)
+        self.index = MetadataIndex(fileURL: paths.metadataFile)
+    }
+
+    static func debugLog(_ paths: BHPanPaths, _ message: String) {
+        let url = paths.root.appendingPathComponent("fp-debug.log")
+        let line = ISO8601DateFormatter().string(from: Date()) + " " + message + "\n"
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+            try? Data(line.utf8).write(to: url)
+        }
+    }
+
+    private func currentClient() throws -> BHPanClient {
+        guard let session = store.load(), !session.accessToken.isEmpty else {
+            let exists = FileManager.default.fileExists(atPath: store.paths.sessionFile.path)
+            Self.debugLog(store.paths, "no session path=\(store.paths.sessionFile.path) exists=\(exists)")
+            throw NSFileProviderError(.notAuthenticated)
+        }
+        let token = session.clientId + "|" + session.accessToken
+        if let client, clientAccountToken == token { return client }
+        let made = BHPanClient(session: session, store: store)
+        client = made
+        clientAccountToken = token
+        return made
+    }
+
+    private func enabledIds() -> Set<String>? {
+        let ids = Set(configStore.load().enabledLibraryIds)
+        return ids.isEmpty ? nil : ids
+    }
+
+    // MARK: Read
+
+    func libraries(in category: LibraryCategory) async throws -> [Library] {
+        let api = try currentClient()
+        let all = try await api.libraries(category)
+        if let enabled = enabledIds() {
+            return all.filter { enabled.contains($0.id) }
+        }
+        return all
+    }
+
+    func allLibraries() async throws -> [Library] {
+        let api = try currentClient()
+        let all = try await api.allLibraries()
+        if let enabled = enabledIds() {
+            return all.filter { enabled.contains($0.id) }
+        }
+        return all
+    }
+
+    /// Refresh the cached children of a container (root, category, library or folder).
+    func children(of container: String) async throws -> [FinderItemRecord] {
+        if container == FinderIdentifiers.root {
+            return LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
+        }
+        if let category = FinderIdentifiers.asCategory(container) {
+            let libs = try await libraries(in: category)
+            let records = libs.map(FinderItemRecord.libraryRecord)
+            await index.setChildren(of: container, records: records)
+            await index.save()
+            return records
+        }
+        if container == FinderIdentifiers.workingSet {
+            return try await allLibraries().map(FinderItemRecord.libraryRecord)
+        }
+        let api = try currentClient()
+        let entries = try await api.listDir(docid: container)
+        let records = entries.map { FinderItemRecord.entryRecord($0, parentId: container) }
+        await index.setChildren(of: container, records: records)
+        await index.save()
+        return records
+    }
+
+    func record(for identifier: String) async throws -> FinderItemRecord? {
+        if identifier == FinderIdentifiers.root {
+            return nil
+        }
+        if let category = FinderIdentifiers.asCategory(identifier) {
+            return FinderItemRecord.categoryRecord(category)
+        }
+        if let cached = await index.record(identifier) { return cached }
+        // A library id that was never enumerated in this cache: resolve through the library list.
+        if FinderIdentifiers.isLibraryOrContent(identifier), let libs = try? await allLibraries(),
+           let match = libs.first(where: { $0.id == identifier }) {
+            let record = FinderItemRecord.libraryRecord(match)
+            await index.set([record])
+            await index.save()
+            return record
+        }
+        return nil
+    }
+
+    func fetch(identifier: String) async throws -> (URL, FinderItemRecord) {
+        let api = try currentClient()
+        guard let record = try await record(for: identifier), record.kind == .file else {
+            throw NSFileProviderError(.noSuchItem)
+        }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
+        _ = try await api.download(docid: record.id, to: tmp)
+        var fresh = record
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: tmp.path),
+           let size = (attrs[.size] as? NSNumber)?.int64Value {
+            fresh.size = size
+        }
+        fresh.modified = Date().timeIntervalSince1970
+        await index.set([fresh])
+        await index.save()
+        return (tmp, fresh)
+    }
+
+    /// Returns (newItemsOrUpdated, deletedIds, nextAnchor) for change enumeration.
+    func changes(of container: String) async throws -> (updated: [FinderItemRecord], deleted: [String], anchor: String) {
+        let old = Set(await index.children(of: container).map(\.id))
+        let fresh = try await children(of: container)
+        let newIds = Set(fresh.map(\.id))
+        let deleted = container == FinderIdentifiers.root ? [] : Array(old.subtracting(newIds))
+        let anchor = "1:\(Int(Date().timeIntervalSince1970))"
+        return (fresh, deleted, anchor)
+    }
+
+    // MARK: Write
+
+    func create(parentId: String, name: String, isDir: Bool, contentType: UTType, contentsURL: URL?) async throws -> FinderItemRecord {
+        let api = try currentClient()
+        guard parentId != FinderIdentifiers.root, FinderIdentifiers.asCategory(parentId) == nil else {
+            // Creating directly under root/category is not allowed; Finder normally hides add there.
+            throw NSFileProviderError(.cannotSynchronize)
+        }
+        if let existing = await index.children(of: parentId).first(where: { $0.name == name }) {
+            return existing
+        }
+        if isDir {
+            let docid = try await api.createDir(parent: parentId, name: name)
+            let record = FinderItemRecord(id: docid, parentId: parentId, name: name, isDir: true, size: -1,
+                                          rev: "", modified: Date().timeIntervalSince1970, kind: .folder)
+            await index.set([record])
+            await index.save()
+            return record
+        }
+        guard let contentsURL else { throw NSFileProviderError(.cannotSynchronize) }
+        let size = (try? FileManager.default.attributesOfItem(atPath: contentsURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let uploaded = try await api.upload(parent: parentId, name: name, existingDocId: nil, fileURL: contentsURL, length: size)
+        let record = FinderItemRecord(id: uploaded.docid, parentId: parentId, name: name, isDir: false, size: uploaded.size,
+                                      rev: uploaded.rev, modified: Date().timeIntervalSince1970, kind: .file)
+        await index.set([record])
+        await index.save()
+        return record
+    }
+
+    func modify(identifier: String, name: String?, parentId: String?, contentsURL: URL?) async throws -> FinderItemRecord {
+        guard var record = await index.record(identifier) else { throw NSFileProviderError(.noSuchItem) }
+        if parentId != nil, parentId != record.parentId {
+            throw NSFileProviderError(.cannotSynchronize)   // moving is not supported yet
+        }
+        if let name, name != record.name {
+            throw NSFileProviderError(.cannotSynchronize)   // renaming is not supported yet
+        }
+        guard !record.isDir else {
+            if contentsURL != nil { throw NSFileProviderError(.cannotSynchronize) }
+            return record
+        }
+        guard let contentsURL else { return record }
+        let api = try currentClient()
+        let size = (try? FileManager.default.attributesOfItem(atPath: contentsURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let uploaded = try await api.upload(parent: record.parentId, name: record.name, existingDocId: record.id, fileURL: contentsURL, length: size)
+        record.rev = uploaded.rev
+        record.size = uploaded.size
+        record.modified = Date().timeIntervalSince1970
+        await index.set([record])
+        await index.save()
+        return record
+    }
+
+    func delete(identifier: String) async throws {
+        guard let record = await index.record(identifier) else { throw NSFileProviderError(.noSuchItem) }
+        if record.kind == .library || record.kind == .category { throw NSFileProviderError(.cannotSynchronize) }
+        let api = try currentClient()
+        if record.isDir {
+            try await api.deleteDir(docid: record.id)
+        } else {
+            try await api.deleteFile(docid: record.id)
+        }
+        await index.removeSubtree(identifier)
+        await index.save()
+    }
+
+    /// Recursively collect every file id under `identifier`, filling the cache from the API
+    /// for folders that were never enumerated. Used by the "download"/"evict" Finder actions.
+    func fileIdentifiers(inSubtreeOf identifier: String) async throws -> [String] {
+        guard let record = try await record(for: identifier) else { return [] }
+        if !record.isDir { return [record.id] }
+        var result: [String] = []
+        var queue: [String] = [identifier]
+        var seen = Set<String>()
+        while let current = queue.popLast() {
+            guard seen.insert(current).inserted else { continue }
+            var kids = await index.children(of: current)
+            if kids.isEmpty || current == identifier || true {
+                kids = try await children(of: current)
+            }
+            for kid in kids {
+                if kid.isDir { queue.append(kid.id) } else { result.append(kid.id) }
+            }
+        }
+        return result
+    }
+}
+
+// MARK: - Enumerator
+
+final class BHPanEnumerator: NSObject, NSFileProviderEnumerator {
+    let container: NSFileProviderItemIdentifier
+    let backend: FileProviderBackend
+    let rootName: String
+
+    init(container: NSFileProviderItemIdentifier, backend: FileProviderBackend, rootName: String) {
+        self.container = container
+        self.backend = backend
+        self.rootName = rootName
+    }
+
+    func invalidate() {}
+
+    func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
+        completionHandler(NSFileProviderSyncAnchor(Data("1".utf8)))
+    }
+
+    var containerKey: String {
+        container == .rootContainer ? FinderIdentifiers.root : container.rawValue
+    }
+
+    func item(for record: FinderItemRecord) -> BHPanItem {
+        BHPanItem(record: record)
+    }
+
+    func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
+        if container == .rootContainer {
+            let cats = LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
+            observer.didEnumerate(cats.map { BHPanItem(record: $0) })
+            observer.finishEnumerating(upTo: nil)
+            return
+        }
+        let key = containerKey
+        Task {
+            do {
+                let records = try await backend.children(of: key)
+                let items = records.map { BHPanItem(record: $0) }
+                observer.didEnumerate(items)
+                observer.finishEnumerating(upTo: nil)
+            } catch {
+                observer.finishEnumeratingWithError(fpMapError(error))
+            }
+        }
+    }
+
+    func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
+        if container == .rootContainer {
+            let cats = LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
+            observer.didUpdate(cats.map { BHPanItem(record: $0) })
+            observer.finishEnumeratingChanges(upTo: NSFileProviderSyncAnchor(Data("1".utf8)), moreComing: false)
+            return
+        }
+        let key = containerKey
+        Task {
+            do {
+                let change = try await backend.changes(of: key)
+                if !change.updated.isEmpty {
+                    observer.didUpdate(change.updated.map { BHPanItem(record: $0) })
+                }
+                if !change.deleted.isEmpty {
+                    observer.didDeleteItems(withIdentifiers: change.deleted.map { NSFileProviderItemIdentifier($0) })
+                }
+                observer.finishEnumeratingChanges(upTo: NSFileProviderSyncAnchor(Data(change.anchor.utf8)), moreComing: false)
+            } catch {
+                observer.finishEnumeratingWithError(fpMapError(error))
+            }
+        }
+    }
+}
+
+// MARK: - Extension
+
+@objc(FileProviderExtension)
+final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFileProviderCustomAction {
+    let domain: NSFileProviderDomain
+    let backend: FileProviderBackend
+
+    required init(domain: NSFileProviderDomain) {
+        self.domain = domain
+        self.backend = FileProviderBackend(domain: domain)
+        super.init()
+    }
+
+    func invalidate() {}
+
+    var rootName: String { domain.displayName }
+
+    func item(for identifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest,
+              completionHandler: @escaping (NSFileProviderItem?, (any Error)?) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: 1)
+        if identifier == .rootContainer {
+            completionHandler(BHPanItem.root(named: rootName), nil)
+            progress.completedUnitCount = 1
+            return progress
+        }
+        Task {
+            do {
+                guard let record = try await backend.record(for: identifier.rawValue) else {
+                    throw NSFileProviderError(.noSuchItem)
+                }
+                progress.completedUnitCount = 1
+                completionHandler(BHPanItem(record: record), nil)
+            } catch {
+                completionHandler(nil, fpMapError(error))
+            }
+        }
+        return progress
+    }
+
+    func fetchContents(for itemIdentifier: NSFileProviderItemIdentifier, version requestedVersion: NSFileProviderItemVersion?,
+                       request: NSFileProviderRequest,
+                       completionHandler: @escaping (URL?, NSFileProviderItem?, (any Error)?) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: 100)
+        Task {
+            do {
+                let (url, record) = try await backend.fetch(identifier: itemIdentifier.rawValue)
+                progress.completedUnitCount = 100
+                completionHandler(url, BHPanItem(record: record), nil)
+            } catch {
+                completionHandler(nil, nil, fpMapError(error))
+            }
+        }
+        return progress
+    }
+
+    func createItem(basedOn itemTemplate: NSFileProviderItem, fields: NSFileProviderItemFields, contents url: URL?,
+                    options: NSFileProviderCreateItemOptions, request: NSFileProviderRequest,
+                    completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, (any Error)?) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: 1)
+        let parentId = itemTemplate.parentItemIdentifier == .rootContainer ? FinderIdentifiers.root : itemTemplate.parentItemIdentifier.rawValue
+        let name = itemTemplate.filename
+        let isDir = itemTemplate.contentType == .folder
+        let contents = url
+        Task {
+            do {
+                let record = try await backend.create(parentId: parentId, name: name, isDir: isDir,
+                                                      contentType: itemTemplate.contentType ?? .data, contentsURL: contents)
+                progress.completedUnitCount = 1
+                completionHandler(BHPanItem(record: record), [], false, nil)
+            } catch {
+                completionHandler(nil, [], false, fpMapError(error))
+            }
+        }
+        return progress
+    }
+
+    func modifyItem(_ item: NSFileProviderItem, baseVersion version: NSFileProviderItemVersion, changedFields: NSFileProviderItemFields,
+                    contents newContents: URL?, options: NSFileProviderModifyItemOptions, request: NSFileProviderRequest,
+                    completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, (any Error)?) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: 1)
+        let identifier = item.itemIdentifier == .rootContainer ? FinderIdentifiers.root : item.itemIdentifier.rawValue
+        let parentId = item.parentItemIdentifier == .rootContainer ? FinderIdentifiers.root : item.parentItemIdentifier.rawValue
+        let name = item.filename
+        let consumes = changedFields.contains(.contents) || newContents != nil
+        let fieldsToProcess: NSFileProviderItemFields = consumes ? [.contents] : []
+        Task {
+            do {
+                let record = try await backend.modify(identifier: identifier, name: name, parentId: parentId, contentsURL: newContents)
+                progress.completedUnitCount = 1
+                completionHandler(BHPanItem(record: record), fieldsToProcess, false, nil)
+            } catch {
+                completionHandler(nil, changedFields, false, fpMapError(error))
+            }
+        }
+        return progress
+    }
+
+    func deleteItem(identifier: NSFileProviderItemIdentifier, baseVersion version: NSFileProviderItemVersion,
+                    options: NSFileProviderDeleteItemOptions, request: NSFileProviderRequest,
+                    completionHandler: @escaping ((any Error)?) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: 1)
+        Task {
+            do {
+                try await backend.delete(identifier: identifier.rawValue)
+                progress.completedUnitCount = 1
+                completionHandler(nil)
+            } catch {
+                completionHandler(fpMapError(error))
+            }
+        }
+        return progress
+    }
+
+    func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest) throws -> any NSFileProviderEnumerator {
+        if containerItemIdentifier == .workingSet {
+            return BHPanEnumerator(container: .workingSet, backend: backend, rootName: rootName)
+        }
+        return BHPanEnumerator(container: containerItemIdentifier, backend: backend, rootName: rootName)
+    }
+
+    // MARK: Custom Finder actions
+
+    func performAction(identifier actionIdentifier: NSFileProviderExtensionActionIdentifier,
+                       onItemsWithIdentifiers itemIdentifiers: [NSFileProviderItemIdentifier],
+                       completionHandler: @escaping ((any Error)?) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: Int64(max(itemIdentifiers.count, 1)))
+        guard let manager = NSFileProviderManager(for: domain) else {
+            completionHandler(NSFileProviderError(.providerNotFound))
+            return progress
+        }
+        Task {
+            do {
+                for identifier in itemIdentifiers {
+                    let key = identifier == .rootContainer ? FinderIdentifiers.root : identifier.rawValue
+                    let files = try await backend.fileIdentifiers(inSubtreeOf: key)
+                    for fileId in files {
+                        if actionIdentifier.rawValue == FPAction.download {
+                            try await requestDownload(manager: manager, identifier: fileId)
+                        } else if actionIdentifier.rawValue == FPAction.evict {
+                            try await evict(manager: manager, identifier: fileId)
+                        }
+                    }
+                    progress.completedUnitCount += 1
+                }
+                completionHandler(nil)
+            } catch {
+                completionHandler(fpMapError(error))
+            }
+        }
+        return progress
+    }
+
+    private func requestDownload(manager: NSFileProviderManager, identifier: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            manager.requestDownloadForItem(withIdentifier: NSFileProviderItemIdentifier(identifier), requestedRange: nil) { error in
+                if let error {
+                    // Already downloaded / not dataless is not an error for us.
+                    let ns = error as NSError
+                    if ns.domain == NSFileProviderErrorDomain && (ns.code == -1005 || ns.code == -2005) { return }
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    private func evict(manager: NSFileProviderManager, identifier: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            manager.evictItem(identifier: NSFileProviderItemIdentifier(identifier)) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+}

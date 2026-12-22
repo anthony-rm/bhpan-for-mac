@@ -6,7 +6,7 @@ import BHPanCore
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let model = AppModel()
     private var statusItem: NSStatusItem!
-    private var loginWindow: NSWindow?
+    private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -17,8 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
-        model.onNeedsLogin = { [weak self] in self?.showLogin() }
-        model.onLoggedIn = { [weak self] in self?.closeLogin() }
+        model.onNeedsLogin = { [weak self] in self?.showOnboarding() }
+        model.onLoggedIn = { [weak self] in self?.refreshStatusItem() }
+        model.onOnboardingFinished = { [weak self] in self?.closeOnboarding() }
         model.onStatusChange = { [weak self] in self?.refreshStatusItem() }
         model.start()
         refreshStatusItem()
@@ -30,12 +31,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let symbol: String
         if model.syncing {
             symbol = "arrow.triangle.2.circlepath"
+        } else if model.session == nil {
+            symbol = "cloud"
+        } else if !model.domainEnabled {
+            symbol = "exclamationmark.icloud"
         } else if model.lastError != nil {
             symbol = "exclamationmark.icloud"
-        } else if model.session == nil {
-            symbol = "icloud.slash"
         } else {
-            symbol = "cloud"
+            symbol = "icloud.fill"
         }
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "bhpan")
         statusItem.button?.image?.isTemplate = true
@@ -48,17 +51,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.isEnabled = false
         menu.addItem(status)
         menu.addItem(.separator())
-        menu.addItem(item("打开同步文件夹", #selector(openFolder)))
-        menu.addItem(item("立即同步", #selector(syncNow)))
-        menu.addItem(item(model.paused ? "继续同步" : "暂停同步", #selector(togglePause)))
-        menu.addItem(.separator())
         if model.session == nil {
-            menu.addItem(item("登录…", #selector(showSettingsOrLogin)))
+            menu.addItem(item(L10n.t("登录…", "Sign in…"), #selector(showLogin)))
+            menu.addItem(.separator())
         } else {
-            menu.addItem(item("设置…", #selector(showSettings)))
+            menu.addItem(item(L10n.t("在 Finder 中打开", "Open in Finder"), #selector(openFinder)))
+            menu.addItem(item(L10n.t("刷新 Finder", "Refresh Finder"), #selector(refreshFinder)))
+            if !model.domainEnabled {
+                menu.addItem(item(L10n.t("在系统设置中启用…", "Enable in System Settings…"), #selector(openExtensionsSettings)))
+            }
+            menu.addItem(.separator())
+            menu.addItem(item(L10n.t("设置…", "Settings…"), #selector(showSettings)))
+            menu.addItem(.separator())
         }
-        menu.addItem(.separator())
-        let quit = item("退出 bhpan", #selector(NSApplication.terminate(_:)))
+        let quit = item(L10n.t("退出 bhpan", "Quit bhpan"), #selector(NSApplication.terminate(_:)))
         quit.keyEquivalent = "q"
         menu.addItem(quit)
     }
@@ -69,45 +75,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    @objc private func openFolder() {
-        model.openSyncFolder()
+    @objc private func openFinder() {
+        model.openFinderLocation()
     }
 
-    @objc private func syncNow() {
-        guard model.session != nil else {
-            showLogin()
-            return
-        }
-        if model.paused { model.togglePause() }
-        model.triggerSync()
+    @objc private func refreshFinder() {
+        model.signalFinderRefresh()
     }
 
-    @objc private func togglePause() {
-        guard model.session != nil else { return }
-        model.togglePause()
-        refreshStatusItem()
-    }
-
-    @objc private func showSettingsOrLogin() {
-        if model.session == nil { showLogin() } else { showSettings() }
+    @objc private func openExtensionsSettings() {
+        model.openExtensionsSettings()
     }
 
     @objc private func showLogin() {
-        if loginWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
-                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = "登录 bhpan"
-            window.isReleasedWhenClosed = false
-            window.center()
-            window.contentView = NSHostingView(rootView: LoginView(model: model))
-            loginWindow = window
-        }
-        loginWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    private func closeLogin() {
-        loginWindow?.close()
+        model.onboardingStep = 1
+        showOnboarding()
     }
 
     @objc private func showSettings() {
@@ -116,15 +98,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if settingsWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 580),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            window.title = "bhpan 设置"
+            window.title = "bhpan"
             window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: 640, height: 500)
             window.center()
             window.contentView = NSHostingView(rootView: SettingsView(model: model))
             settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func showOnboarding() {
+        if onboardingWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 480),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "bhpan"
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.contentView = NSHostingView(rootView: OnboardingView(model: model))
+            onboardingWindow = window
+        }
+        onboardingWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func closeOnboarding() {
+        onboardingWindow?.close()
     }
 }

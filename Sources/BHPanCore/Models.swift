@@ -116,11 +116,16 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var localRoot: String
     public var enabledLibraryIds: [String]
     public var syncIntervalSeconds: Double
+    public var mirrorEnabled: Bool
+    public var language: String
 
-    public init(localRoot: String = AppConfig.defaultLocalRoot, enabledLibraryIds: [String] = [], syncIntervalSeconds: Double = 60) {
+    public init(localRoot: String = AppConfig.defaultLocalRoot, enabledLibraryIds: [String] = [],
+                syncIntervalSeconds: Double = 60, mirrorEnabled: Bool = false, language: String = "system") {
         self.localRoot = localRoot
         self.enabledLibraryIds = enabledLibraryIds
         self.syncIntervalSeconds = syncIntervalSeconds
+        self.mirrorEnabled = mirrorEnabled
+        self.language = language
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,6 +133,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.localRoot = try c.decodeIfPresent(String.self, forKey: .localRoot) ?? AppConfig.defaultLocalRoot
         self.enabledLibraryIds = try c.decodeIfPresent([String].self, forKey: .enabledLibraryIds) ?? []
         self.syncIntervalSeconds = try c.decodeIfPresent(Double.self, forKey: .syncIntervalSeconds) ?? 60
+        self.mirrorEnabled = try c.decodeIfPresent(Bool.self, forKey: .mirrorEnabled) ?? false
+        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
     }
 
     public var expandedLocalRoot: String {

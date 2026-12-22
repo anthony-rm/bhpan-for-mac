@@ -1,20 +1,20 @@
 # bhpan-for-mac
 
-**A native macOS client for BUAA's bhpan (北航云盘) that syncs real files and keeps both sides of every conflict.**
+**北航云盘 as a native Finder location — on demand, with cloud-only placeholders, working sync, and a CLI.**
 
-The official AnyShare client mounts the cloud through a FileProvider extension that crashes on stale caches, hides a login window behind an expired token, and hands cloud-only files to CLI tools as "Resource deadlock avoided". bhpan-for-mac takes the other road: a small menu-bar app plus a `bhpan` CLI that mirror the libraries you pick into a local folder with a plain, boring sync engine — no database to rot, no black box, and no lost edits.
+A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDrive, iCloud) and a `bhpan` CLI. Sign in with BUAA SSO in your browser, pick the libraries you want, and your cloud appears under **Locations** in Finder as **北航云盘**. Files stay in the cloud until you open them or click **Download Now**; edits upload back; new files and folders are created on the server; deletions sync. No borrowed credentials, no AnyShare client dependency.
 
 ## What it does
 
-- **Sign in with your BUAA account** against `bhpan.buaa.edu.cn` using the site's own OAuth2 flow (student ID + password, RSA-encrypted; or browser sign-in through 统一身份认证). Registers its own OAuth client — nothing borrowed from the desktop app.
-- **Pick libraries to sync** — 我的文档库 / 共享文档库 / 部门文档库 / 自定义文档库 — into `~/北航云盘/<分类>/<文档库>/` (folder is configurable).
-- **Two-way sync every 60 s** (menu-bar icon shows state; manual 立即同步; pause/continue).
-- **Conflict safety by design**:
-  - remote files are deleted only when the local copy was deleted and the remote revision is unchanged since the last sync;
-  - local files are deleted (to the Trash) only when the remote was deleted and the local copy is unchanged;
-  - if both sides changed, the local version is kept as `name (conflict YYYY-MM-DD HHmm).ext`, uploaded as a new remote file, and the remote version is written to the original name. Nothing is overwritten silently.
-- **A real CLI** sharing the same login and state: `bhpan ls`, `download`, `upload`, `mkdir`, `rm`, `sync` (all libraries or `--root/--dest` for one folder), `status`, `whoami`.
-- **Zero third-party dependencies** — Swift package, Foundation + Security + AppKit/SwiftUI only. macOS 13+.
+- **Browser sign-in by default** through the site's OAuth2 flow (北航统一身份认证); student-ID + password (RSA-encrypted) is available as a fallback. The app registers its own OAuth client.
+- **Finder location** `北航云盘` (FileProvider domain `bhpan`): `我的文档库 / 共享文档库 / 部门文档库 / 自定义文档库 → library → folders → files`.
+- **Dataless files**: everything starts cloud-only (Finder shows the cloud/download badge); opening a file downloads it, `Remove Download` frees the local copy. Size and dates come from the server.
+- **Finder actions** (right-click / toolbar): **下载到本机 / Download Now** (file or the whole folder subtree) and **移除本地副本 / Remove Download**.
+- **Uploads and edits** from Finder: create files/folders, save changes in place (overwrite upload keeping the same docid), delete files/folders. Remote changes show up when a folder is refreshed/re-opened.
+- **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → choose libraries → enable the Finder location.
+- **Optional local mirror** (off by default): two-way folder sync with conflict copies and baseline-safe deletions (the original engine; available in Settings and through `bhpan sync`).
+- **CLI** sharing the login: `bhpan ls`, `download`, `upload`, `mkdir`, `rm`, `sync`, `status`, `whoami`.
+- **Zero third-party dependencies** — Swift package, Foundation + Security + FileProvider + AppKit/SwiftUI. macOS 13+.
 
 ## Install
 
@@ -26,7 +26,12 @@ xattr -dr com.apple.quarantine /Applications/BHPan.app     # ad-hoc signed: clea
 open /Applications/BHPan.app
 ```
 
-The menu-bar cloud icon appears (no Dock icon). Enter your student ID and password in the login window, or click 浏览器登录. Your personal library starts syncing to `~/北航云盘`; choose more libraries under 设置….
+1. Sign in with **通过浏览器登录** (default) or 学号 + 密码.
+2. Pick libraries to show in Finder.
+3. Enable **bhpan** in **系统设置 → 通用 → 登录项与扩展 → 文件提供程序** (the onboarding has an *Open System Settings* button; macOS starts new FileProvider domains disabled until switched on).
+4. Open Finder → sidebar **Locations → 北航云盘**.
+
+The menu-bar cloud icon shows state (`exclamationmark.icloud` when the location is not enabled yet or an error occurred). *Open in Finder*, *Refresh Finder*, *Settings…*, *Quit* live in its menu.
 
 Optional CLI:
 
@@ -37,40 +42,42 @@ bhpan ls
 bhpan sync --root "我的文档库/安泰_73246201/some-folder" --dest ~/some-folder
 ```
 
-## Sync model (what to expect)
+## How the Finder location behaves
 
-| Situation | What bhpan does |
+| Action in Finder | What happens |
 |---|---|
-| New file on either side | downloaded / uploaded |
-| Local edit, remote unchanged | uploaded over the remote file (same docid) |
-| Remote edit, local unchanged | downloaded, local file replaced, remote mtime applied |
-| Both changed | conflict copy (see above), both versions survive |
-| File exists on both sides, no prior sync record | same size → adopted as in sync; different size → conflict copy |
-| Local delete, remote unchanged | remote file deleted |
-| Local delete, remote changed | remote version downloaded back (never delete newer remote data) |
-| Remote delete, local unchanged | local file moved to Trash |
-| Remote delete, local edited | local file uploaded again as a new remote file |
-| Local file vs remote folder (or back) | type-mismatch conflict: both kept, local side renamed to a conflict copy |
-| `.DS_Store`, `._*`, `.bhpan*` | ignored on both sides |
+| Browse a folder | `listDir` on the server; metadata cached in `metadata.json`; contents start dataless |
+| Open / copy a cloud-only file | `fetchContents` downloads it into the FileProvider storage |
+| Save an edited file | Uploaded over the same docid (new revision); item version follows the new rev |
+| Create file / folder | Upload / `dir/create`; appears on the server immediately |
+| Delete | `file/delete` / `dir/delete` on the server |
+| **下载到本机** on a folder | Enumerates the subtree (online if needed) and requests downloads for every file |
+| **移除本地副本** | Evicts downloaded content for the item(s) |
+| Rename / move | Not supported yet — Finder shows an error and keeps the old name/path |
+| Library toggle in Settings | Signals the extension; the Finder view updates on refresh |
 
-State lives in `~/Library/Application Support/BHPan/` (`session.json` 0600, `config.json`, `sync-state.json`).
+State lives in `~/Library/Application Support/BHPan/` (`session.json` 0600, `config.json`, `metadata.json`, `fp-debug.log`, plus `sync-state.json` for the mirror). The signed app and extension share the login; token refreshes are serialised across processes (`session.lock`) so a refresh in the extension never breaks the app or vice versa.
+
+Mirror sync (optional, off by default) keeps the original conflict-copy behaviour: both-changed keeps a `name (conflict …).ext` copy, deletions require a baseline match, local deletions go to the Trash.
 
 ## Build from source
 
 ```bash
-./scripts/verify.sh            # module boundaries + swift build + swift test
-./scripts/build_app.sh         # dist/BHPan.app + dist/BHPan-0.1.0.zip (adhoc-signed)
+./scripts/verify.sh            # module boundaries + swift build + swift test (66 tests)
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.2.0.zip
 ./scripts/build_app.sh --launch
 ```
 
-Requires macOS 13+ and the Swift toolchain (Command Line Tools are enough; no Xcode project). Tests use Swift Testing (`swift test`).
+The FileProvider extension is assembled without Xcode: a SwiftPM executable target linked with `-e _NSExtensionMain`, packed as `Contents/PlugIns/BHPanFileProvider.appex`, and ad-hoc signed with sandbox + app-group + a `home-relative-path` temporary exception for `Library/Application Support/BHPan/`. The extension shell (`dist/BHPan.app/Contents/MacOS/BHPanApp --remove-domain`) removes the Finder domain.
 
 ## Limitations (honest)
 
-- It is **mirror sync**, not a dataless cloud mount: everything in an enabled library is stored on disk. Large shared libraries need disk space; enable only what you need.
-- Password sign-in cannot be exercised by CI; some accounts may need the browser flow (统一身份认证 / 2FA). If the server asks for a verification code, use 浏览器登录.
-- Only tested against BUAA's instance (`bhpan.buaa.edu.cn`). Other AnyShare 7 schools likely work by changing the server, but that is untested.
-- Not notarized: first launch needs the `xattr -dr` step above.
+- **Not notarized** (ad-hoc signed): first launch needs the `xattr -dr` step; the Finder extension must be switched on once in System Settings.
+- **Rename / move** are not implemented yet (create, edit, delete are).
+- **Concurrent edit conflicts** are not detected in the extension: saving over a file uploads a new revision regardless of the base revision (the mirror mode has full conflict copies, the FileProvider path does not yet).
+- No rename/move, no search, no sharing links, no multi-account.
+- Only tested against BUAA's instance (`bhpan.buaa.edu.cn`). Other AnyShare 7 schools likely work by changing the server, untested.
+- Finder shows the location under **Locations**; it is a FileProvider domain, so the same `EDEADLK` terminal caveat as the official client applies to in-place terminal reads of cloud-only files (open in Finder or use `bhpan download`).
 
 ## License
 

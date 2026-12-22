@@ -10,40 +10,49 @@ client has failure modes that make sync untrustworthy:
 - A stale document cache crashes the sync host (`EXC_BREAKPOINT` in WCDBSwift)
   as soon as the cache holds ids the server no longer knows (404002006).
 - The FileProvider mount is dataless; CLI tools and editors reading a cloud-only
-  file get `EDEADLK` ("Resource deadlock avoided") until a GUI app materializes it.
-- No selective library sync, no CLI, no conflict visibility, no offline control.
+  file get `EDEADLK` until an app materializes it; login is opaque and there is
+  no CLI, no selective library control, no conflict visibility.
 
 ## Who it is for
 
-BUAA students (and staff) on macOS who want their cloud folders as real files on
-disk and a working, predictable sync — plus a CLI for scripts and backups.
+BUAA students (and staff) on macOS who want their cloud folder to appear as a
+native Finder location with on-demand downloads, plus a CLI for scripts.
 
-## v1 scope
+## v2 scope (current)
 
-- Sign in with BUAA account via the site's OAuth2 flow: own dynamically
-  registered client, RSA-encrypted password sign-in, browser (SSO) sign-in
-  fallback, token refresh.
-- Menu-bar app: login window, settings (libraries grouped by 我的/共享/部门/自定义,
-  local folder picker, sync now, pause, logout), status in the menu bar; sync loop
-  every 60 s.
-- Sync: mirror enabled libraries to `<localRoot>/<category>/<library>/` with the
-  safety rules in `README.md`; conflict copies; Trash for local deletions; state in
-  Application Support.
-- CLI: `bhpan login|logout|whoami|status|ls|mkdir|upload|download|rm|sync`.
-- Ad-hoc signed app bundle + zip; GitHub Actions CI (build + tests).
+- **Browser sign-in by default** via the site's OAuth2 flow (own dynamically
+  registered client); RSA-encrypted student-ID + password as fallback; token
+  refresh coordinated across app + extension.
+- **Finder FileProvider location** (`bhpan`, display name 北航云盘): categories →
+  libraries → folders → files, enumerated on demand; dataless files with native
+  cloud/download badges; `fetchContents` downloads; create/modify(contents)/delete
+  write back to efast; metadata index cached locally.
+- **Finder actions** `下载到本机` (file or recursive folder) and `移除本地副本`
+  via `NSFileProviderCustomAction`, names localised zh-Hans / en.
+- **Onboarding** (welcome → browser login → library choice → enable in System
+  Settings) and **granular settings** (account, location status/reveal/enable,
+  per-library toggles grouped by category, optional mirror, language).
+- **Bilingual UI** 中文 / English, system-following with manual override.
+- **Optional local mirror** (original conflict-safe sync engine) off by default;
+  CLI `sync` still available.
+- CLI `bhpan login|logout|whoami|status|ls|mkdir|upload|download|rm|sync`.
+- Ad-hoc signed app + appex built without Xcode (`_NSExtensionMain` entry,
+  sandbox + app-group + temporary path exception); zip distribution; CI.
 
-## Non-goals (v1)
+## Non-goals
 
-- FileProvider/dataless mount — needs Xcode + a Developer ID and a signed appex.
-- Windows/Linux clients, though the API knowledge transfers.
-- Background daemon when the app is closed (the app must be running).
-- Multi-account profiles, sharing-link management, search.
+- Windows/Linux clients.
+- Developer ID notarisation (ad-hoc only; users clear quarantine once).
+- Background daemon independent of the FileProvider extension host.
+- Multi-account profiles, sharing links, search.
 
 ## Later candidates
 
-- Keep-available-offline pinning / per-folder selection inside a library.
-- Incremental change detection (folder `rev` short-circuit; per-dir `listDir` skip).
-- Menu-bar Dock badge / notifications on conflicts.
+- Rename / move support (`file/rename`, move API) and conflict detection on
+  modify (compare `baseVersion` with current rev before overwriting).
+- Working-set change notifications so remote edits appear without reopening.
+- Thumbnails / QuickLook via `fetchThumbnails`.
+- Pinning / "keep downloaded" policy controls, decorations for library types.
 - `bhpan login --token` import for headless servers.
 
 ## Open questions

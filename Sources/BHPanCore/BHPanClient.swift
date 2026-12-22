@@ -183,9 +183,12 @@ public actor BHPanClient: RemoteAPI {
 
     private func refresh() async throws {
         do {
-            let fresh = try await oauth.refresh(session: session)
-            session = fresh
-            if let store { try? store.save(fresh) }
+            if let store {
+                session = try await SessionRefreshCoordinator.refreshIfNeeded(store: store, current: session)
+            } else {
+                let fresh = try await oauth.refresh(session: session)
+                session = fresh
+            }
         } catch {
             throw APIError(status: 401, code: nil, message: "登录已过期，请重新登录（\(error.localizedDescription)）")
         }

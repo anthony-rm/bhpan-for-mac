@@ -73,6 +73,17 @@ selective libraries, conflict copies, a CLI, and honest sync state.
 - [x] Task 11: `scripts/build_app.sh` (universal release, Info.plist, ad-hoc sign, zip, embed CLI), `scripts/verify.sh`
 - [x] Task 12: Launch smoke test: logged-out shows login window; logged-in runs with session (no login window, no crash)
 
+## v2 — Finder FileProvider location, browser login default, actions, onboarding
+
+- [x] Task 20: Browser login as the default onboarding action; password form collapsed behind "使用学号密码"
+- [x] Task 21: FileProvider extension target `BHPanFileProvider` (replicated extension, `_NSExtensionMain` entry) + `MetadataIndex` cache in BHPanCore
+- [x] Task 22: Enumerate categories/libraries/folders/files on demand; `fetchContents` download; create/modify(contents)/delete
+- [x] Task 23: Custom Finder actions `下载到本机` (recursive folder) and `移除本地副本` with activation rules + zh-Hans/en names
+- [x] Task 24: App: domain add/remove/status, onboarding wizard (welcome → login → libraries → enable), bilingual L10n, granular settings
+- [x] Task 25: Build script assembles `BHPan.app/Contents/PlugIns/BHPanFileProvider.appex` with sandbox + app-group + path-exception entitlements
+- [x] Task 26: Live verification: app adds domain, root/library enumeration, 19.8 MB materialization, action rules evaluated, overwrite upload API; test artifacts cleaned
+- [x] Task 27: Docs updated (README, intent, evidence) + 66 unit tests green
+
 ### Phase 5: Ship
 - [x] Task 13: README, AGENTS.md, intent doc, CI workflow, LICENSE, initial commits
 

@@ -1,5 +1,12 @@
 import Foundation
 
+public func realHome() -> String {
+    if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+        return String(cString: dir)
+    }
+    return NSHomeDirectory()
+}
+
 public struct BHPanPaths: Sendable {
     public var root: URL
 
@@ -12,14 +19,17 @@ public struct BHPanPaths: Sendable {
         if let dir = env["BHPAN_HOME"], !dir.isEmpty {
             return BHPanPaths(root: URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true))
         }
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        // Use the real home directory: inside the sandboxed Finder extension, FileManager
+        // reports the container as home, but the shared data lives in ~/Library/Application Support.
+        let home = realHome()
+        let support = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("Library/Application Support", isDirectory: true)
         return BHPanPaths(root: support.appendingPathComponent("BHPan", isDirectory: true))
     }
 
     public var sessionFile: URL { root.appendingPathComponent("session.json") }
     public var configFile: URL { root.appendingPathComponent("config.json") }
     public var stateFile: URL { root.appendingPathComponent("sync-state.json") }
+    public var metadataFile: URL { root.appendingPathComponent("metadata.json") }
     public var tempDir: URL { root.appendingPathComponent("tmp", isDirectory: true) }
 
     public func ensureRoot() throws {
@@ -52,7 +62,7 @@ public enum JSONFile {
     }
 }
 
-public final class SessionStore {
+public final class SessionStore: @unchecked Sendable {
     public let paths: BHPanPaths
 
     public init(paths: BHPanPaths = .standard()) {
@@ -76,7 +86,7 @@ public final class SessionStore {
     }
 }
 
-public final class ConfigStore {
+public final class ConfigStore: @unchecked Sendable {
     public let paths: BHPanPaths
 
     public init(paths: BHPanPaths = .standard()) {
@@ -93,7 +103,7 @@ public final class ConfigStore {
     }
 }
 
-public final class SyncStateStore {
+public final class SyncStateStore: @unchecked Sendable {
     public let paths: BHPanPaths
 
     public init(paths: BHPanPaths = .standard()) {

@@ -139,3 +139,72 @@ process alive after 4 s, zero windows, no crash  # logged-in menu-bar state
 
 At 22:11:50 CST the AnyShare sync host refreshed its own token: `as_token.expires_at`
 moved from 22:11:50 to 23:11:58 with a rotated refresh token. Auto-refresh confirmed.
+
+## 2026-12-22 (late) — FileProvider extension feasibility + v2 live verification
+
+### Feasibility spike (ad-hoc appex without Xcode)
+
+A minimal hand-built FileProvider extension (`ProbeItem`, one `hello.txt`) proved the
+following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
+
+- Extension binary must enter through `_NSExtensionMain` (linker `-e`), not a Swift
+  `main`. A Swift main launched, logged "Ready for handshake from host", then exited
+  with `libxpc` assertion `0x87` and the domain was marked disabled after crashes.
+- Extension must be sandboxed (`com.apple.security.app-sandbox`) and entitled to an
+  app group matching `NSExtensionFileProviderDocumentGroup`; otherwise pkd rejects it
+  ("plug-ins must be sandboxed" / "doesn't have a group container for document
+  group"). Container is created by containermanagerd (`group.com.anthonyrm.*`).
+- Sign inside-out (appex with entitlements, then app **without** `--deep`).
+- Every `NSFileProviderItem` needs a non-empty `filename` (root: the domain display
+  name), otherwise: `[CRIT] Provider returned invalid item … missing filename`.
+- **New domains are created `user-disabled` by default** (`Domains.plist` in
+  `~/Library/Application Support/FileProvider/<ext-id>/` has `Enabled = false`;
+  `fileproviderctl dump` shows `⏹ user-disabled`). Every FileProvider call until
+  the user switches it on in System Settings → Login Items & Extensions →
+  File Providers returns `NSFileProviderErrorDomain -2011 domainDisabled`.
+  For the automated test the flag was flipped in that plist and `fileproviderd`
+  restarted; the app itself surfaces the toggle + opens the settings pane.
+- Sandbox detail: inside the appex `FileManager` reports the container as home, so
+  `~/Library/Application Support/BHPan` resolved wrongly and reads were denied
+  (`deny(1) file-read-data …/session.json`). Fix: resolve the real home with
+  `getpwuid(getuid()).pw_dir` and add
+  `com.apple.security.temporary-exception.files.home-relative-path.read-write` =
+  `/Library/Application Support/BHPan/` to the extension entitlements.
+- `nsurl` reads of dataless FileProvider files from a plain terminal still return
+  `EDEADLK` (same as AnyShare); `NSFileCoordinator` reads in an app and Finder
+  materialize them.
+
+### v2 live verification (dist/BHPan.app 0.2.0, session copied from the signed-in AnyShare)
+
+- `BHPAN_HOME`-isolated build launch shows the onboarding (欢迎 → 浏览器登录 → 文档库
+  → 启用 Finder); screenshots checked in zh + en; window title bhpan.
+- App on launch with a valid session: added domain `bhpan` → `~/Library/CloudStorage/bhpan-北航云盘`,
+  Domains.plist `DisplayName=北航云盘, Enabled=False` (expected user-disabled state,
+  status icon `exclamationmark.icloud`).
+- With the domain enabled for the test and token valid:
+  - root enumerated: `我的文档库 / 共享文档库 / 部门文档库 / 自定义文档库` (5 entries incl. `.Trash`);
+  - `我的文档库` → `安泰_73246201`; library root → 4 entries; folder
+    `Computer Science Group Project Submission` → 11 zips (all from live API);
+    `metadata.json` written (6.8 KB after 3 enumerations);
+  - read `Megalobreaker.zip` via `NSFileCoordinator`: materialized 19,806,031 bytes
+    (dataless → downloaded through `fetchContents` → `osdownload`).
+- `fileproviderctl evaluate` on a folder lists both custom actions with rule result
+  YES: `com.anthonyrm.bhpan.action.download`, `com.anthonyrm.bhpan.action.evict`;
+  item userInfo exposes `canDownload = 1`, `canEvict = 1`.
+- Overwrite upload (used by modifyItem): `osbeginupload` with `docid = existing file
+  docid`, `name` omitted, `reqmethod = PUT` → new rev `FC5F42…`, same docid, content
+  `version two!`, size 13; test folder deleted afterwards. Create → upload → list →
+  download → delete round trip clean.
+- Cleanup: test domain removed via `dist/BHPan.app/Contents/MacOS/BHPanApp --remove-domain`;
+  test session/config/metadata/log deleted; probe apps/domains/containers removed.
+  Two orphan placeholder dirs (`FPProbe-FPProbe`, `FPProbe3-FPProbe2`) remain in
+  `~/Library/CloudStorage` — permission-protected by FileProvider after their
+  domains were removed; harmless, gone after reboot/re-login.
+
+### Not verified (v2)
+
+- Password and browser SSO completion with the user's credentials (browser login
+  UI verified, flow code unchanged from v1; server callback not exercised).
+- Custom-action invocation by clicking in Finder (registration + activation rules
+  verified with `fileproviderctl evaluate`; handler uses `requestDownload` / `evictItem`).
+- Rename/move (intentionally unsupported, returns an error).

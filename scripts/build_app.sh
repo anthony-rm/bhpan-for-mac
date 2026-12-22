@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Build dist/BHPan.app from the Swift package.
 #
-# Universal release build (arm64 + x86_64), hand-assembled .app with the menu-bar
-# app and the `bhpan` CLI inside Contents/MacOS, ad-hoc codesign, zip for release.
-# No Developer ID, no notarization — the script is the distribution format.
+# Universal release build (arm64 + x86_64), hand-assembled .app containing:
+#   Contents/MacOS/BHPanApp                  menu-bar app
+#   Contents/MacOS/bhpan                     CLI
+#   Contents/PlugIns/BHPanFileProvider.appex Finder FileProvider extension
+# Ad-hoc signed with app-group entitlements (so the app and the extension share
+# one container for session.json / config.json / metadata.json). No Developer ID.
 #
 # Usage: scripts/build_app.sh [--launch]
 set -euo pipefail
@@ -12,8 +15,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DIST="${ROOT}/dist"
 APP="${DIST}/BHPan.app"
+APPEX="${APP}/Contents/PlugIns/BHPanFileProvider.appex"
 SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64)
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
+APP_GROUP="group.com.anthonyrm.bhpan"
 
 fail() { echo "error: $*" >&2; exit 1; }
 
@@ -39,17 +44,22 @@ build_product() {
 
 build_product BHPanApp
 build_product bhpan
+build_product BHPanFileProvider
 
 BIN_DIR="$( cd "${ROOT}" && swift build "${SWIFT_FLAGS[@]}" --show-bin-path )"
 APP_BIN="${BIN_DIR}/BHPanApp"
 CLI_BIN="${BIN_DIR}/bhpan"
+EXT_BIN="${BIN_DIR}/BHPanFileProvider"
 [ -x "${APP_BIN}" ] || fail "app binary missing at ${APP_BIN}"
 [ -x "${CLI_BIN}" ] || fail "cli binary missing at ${CLI_BIN}"
+[ -x "${EXT_BIN}" ] || fail "extension binary missing at ${EXT_BIN}"
 
 rm -rf "${APP}"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
+mkdir -p "${APPEX}/Contents/MacOS" "${APPEX}/Contents/Resources/en.lproj" "${APPEX}/Contents/Resources/zh-Hans.lproj"
 cp "${APP_BIN}" "${APP}/Contents/MacOS/BHPanApp"
 cp "${CLI_BIN}" "${APP}/Contents/MacOS/bhpan"
+cp "${EXT_BIN}" "${APPEX}/Contents/MacOS/BHPanFileProvider"
 
 cat > "${APP}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -73,13 +83,89 @@ cat > "${APP}/Contents/Info.plist" <<PLIST
 PLIST
 printf 'APPL????' > "${APP}/Contents/PkgInfo"
 
-codesign --force --deep --sign - "${APP}"
+cat > "${APPEX}/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>BHPanFileProvider</string>
+  <key>CFBundleIdentifier</key><string>com.anthonyrm.bhpan.fileprovider</string>
+  <key>CFBundleName</key><string>BHPanFileProvider</string>
+  <key>CFBundleDisplayName</key><string>bhpan</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.fileprovider-nonui</string>
+    <key>NSExtensionPrincipalClass</key><string>FileProviderExtension</string>
+    <key>NSExtensionFileProviderDocumentGroup</key><string>${APP_GROUP}</string>
+    <key>NSExtensionFileProviderSupportsEnumeration</key><true/>
+    <key>NSExtensionFileProviderDownloadPipelineDepth</key><integer>4</integer>
+    <key>NSExtensionFileProviderActions</key>
+    <array>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.download</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_DOWNLOAD</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canDownload == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.evict</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_EVICT</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canEvict == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
+    </array>
+  </dict>
+</dict>
+</plist>
+PLIST
+printf 'XPC!????' > "${APPEX}/Contents/PkgInfo"
+
+cat > "${APPEX}/Contents/Resources/en.lproj/Localizable.strings" <<'STRINGS'
+"ACTION_DOWNLOAD" = "Download Now";
+"ACTION_EVICT" = "Remove Download";
+STRINGS
+cat > "${APPEX}/Contents/Resources/zh-Hans.lproj/Localizable.strings" <<'STRINGS'
+"ACTION_DOWNLOAD" = "下载到本机";
+"ACTION_EVICT" = "移除本地副本";
+STRINGS
+
+WORK="$(mktemp -d -t bhpan-sign)"
+trap 'rm -rf "${WORK}"' EXIT
+
+cat > "${WORK}/app.entitlements" <<ENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>com.apple.security.application-groups</key><array><string>${APP_GROUP}</string></array>
+</dict></plist>
+ENT
+cat > "${WORK}/ext.entitlements" <<ENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>com.apple.security.app-sandbox</key><true/>
+<key>com.apple.security.application-groups</key><array><string>${APP_GROUP}</string></array>
+<key>com.apple.security.network.client</key><true/>
+<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+<array><string>/Library/Application Support/BHPan/</string></array>
+</dict></plist>
+ENT
+
+# Sign inside out: CLI + extension (with its sandbox entitlements) first, then the app.
+# Never use --deep here: it would re-sign the appex and drop its entitlements.
+codesign --force --sign - "${APP}/Contents/MacOS/bhpan"
+codesign --force --sign - --entitlements "${WORK}/ext.entitlements" "${APPEX}"
+codesign --force --sign - --entitlements "${WORK}/app.entitlements" "${APP}"
 
 ZIP="${DIST}/BHPan-${VERSION}.zip"
 rm -f "${ZIP}"
 ( cd "${DIST}" && ditto -c -k --keepParent "BHPan.app" "${ZIP}" )
 
-echo "built ${APP} ($(lipo -archs "${APP}/Contents/MacOS/BHPan"))"
+echo "built ${APP} ($(lipo -archs "${APP}/Contents/MacOS/BHPanApp"))"
 echo "zip: ${ZIP}"
 echo "install: cp -R ${APP} /Applications/ && xattr -dr com.apple.quarantine /Applications/BHPan.app"
 echo "cli:     ln -sf /Applications/BHPan.app/Contents/MacOS/bhpan /usr/local/bin/bhpan"

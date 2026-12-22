@@ -18,6 +18,14 @@ fi
 if grep -rEn '^import[[:space:]]+(AppKit|SwiftUI)$' Sources/BHPanCLI >/dev/null 2>&1; then
   fail "BHPanCLI must not import AppKit/SwiftUI"
 fi
+if grep -rEn '^import[[:space:]]+(FileProvider|UniformTypeIdentifiers)$' Sources/BHPanCore >/dev/null 2>&1; then
+  fail "BHPanCore must stay free of FileProvider/UTType (the extension owns those)"
+fi
+if grep -rEn '^(import|@_exported[[:space:]]+import)[[:space:]]+(AppKit|SwiftUI|Cocoa)$' Sources/BHPanFileProvider >/dev/null 2>&1; then
+  fail "BHPanFileProvider must not import AppKit/SwiftUI"
+fi
+grep -q '^import FileProvider' Sources/BHPanFileProvider/FileProviderExtension.swift || fail "extension must import FileProvider"
+grep -q 'NSExtensionMain' Package.swift || fail "extension entry point must be NSExtensionMain"
 echo "module boundaries: ok"
 
 # --- build + tests (retry only on the known CLT macro-plugin flake) ---------
