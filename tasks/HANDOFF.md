@@ -1,19 +1,28 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23 ~01:20, v0.4.0)
+# Handoff — bhpan-for-mac (state at 2026-12-23 ~02:10, v0.5.0)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD adds v0.4.0 (rename/move, stable identifiers, CLI `mv`).
-3. `./scripts/verify.sh` (76 tests, 3 suites) — green at handoff.
+2. `git log --oneline -5` → HEAD adds v0.5.0 (shared-link subscriptions, CLI `link`).
+3. `./scripts/verify.sh` (82 tests, 4 suites) — green at handoff.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless check:
    `dist/BHPan.app/Contents/MacOS/BHPanApp --probe-domain` prints `plist=… probe=…` with no UI.
+   (AGENTS.md still says 76 tests / CLI list lacks `link` — two edit prompts timed out.)
 
 ## What works (verified live earlier)
 
 - Core + CLI: login (browser OAuth default, password RSA fallback), ls/mkdir/upload/download/
-  mv/rm/sync (conflict copies, baseline deletes), 76 unit tests, live CLI round trip.
+  mv/rm/sync (conflict copies, baseline deletes), `link <url> [--password] [--json]` +
+  single-file link download, 82 unit tests, live CLI round trips.
+- Shared links (subscriptions): `links.json` (0600) managed from Settings (`共享链接`
+  section: paste URL + optional 提取码, list, remove); anonymous `ShareLinkClient`
+  (link_token cookie → Bearer, password form POST, 401 refresh, entry-item/dir/list/
+  osdownload, live-verified open + password links); Finder shows `共享链接` at the root
+  only when ≥1 subscription → subscription folder (flattens a single shared folder) →
+  read-only namespaced items `link:<link-id>:<leaf>`. Finder/Settings UI not yet
+  live-verified (needs consent).
 - Finder FileProvider extension: domain `bhpan` (北航云盘) built into
   `dist/BHPan.app/Contents/PlugIns/BHPanFileProvider.appex`; enumerates categories →
   libraries → folders → files live; `fetchContents` materialises cloud-only files (19.8 MB
@@ -49,7 +58,8 @@ the user confirms the report is fixed).
 ## Pending / next steps (backlog)
 
 - Verify in a running app when the user consents: the System Settings switch flipping the
-  status live, and Finder-driven rename/move (dropped in Finder, new folder).
+  status live, Finder-driven rename/move, and the 共享链接 folder (add a link in Settings,
+  browse and download from Finder).
 - Conflict detection on `modifyItem` (compare baseVersion rev with current; avoid blind
   overwrite).
 - Working-set / change notifications so remote edits appear without reopening.
@@ -61,7 +71,7 @@ the user confirms the report is fixed).
 
 ```
 ./scripts/verify.sh
-./scripts/build_app.sh          # → dist/BHPan.app + dist/BHPan-0.4.0.zip
+./scripts/build_app.sh          # → dist/BHPan.app + dist/BHPan-0.5.0.zip
 dist/BHPan.app/Contents/MacOS/BHPanApp --probe-domain   # headless: plist=… probe=…
 BHPAN_HOME=/tmp/bhpan-x .build/debug/bhpan status
 fileproviderctl dump | grep -A8 bhpan

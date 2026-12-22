@@ -12,6 +12,7 @@ struct SettingsView: View {
                 activitySection
                 storageSection
                 librariesSection
+                linksSection
                 mirrorSection
                 languageSection
             }
@@ -21,6 +22,7 @@ struct SettingsView: View {
         .frame(minWidth: 640, minHeight: 500)
         .onAppear {
             model.refreshDomainStatus()
+            model.refreshShareLinks()
             Task {
                 await model.refreshQuota()
                 await model.refreshCacheStats()
@@ -183,6 +185,53 @@ struct SettingsView: View {
                                 .toggleStyle(.checkbox)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    private var linksSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("共享链接", "Shared links"))
+                .font(.headline)
+            HStack(spacing: 8) {
+                TextField(L10n.t("粘贴分享链接", "Paste a share link"), text: $model.linkInput)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await model.addShareLink() } }
+                SecureField(L10n.t("提取码", "Code"), text: $model.linkPasswordInput)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 120)
+                    .onSubmit { Task { await model.addShareLink() } }
+                Button(L10n.t("添加", "Add")) {
+                    Task { await model.addShareLink() }
+                }
+                .disabled(model.linkInput.trimmingCharacters(in: .whitespaces).isEmpty || model.linkBusy)
+            }
+            if let message = model.linkMessage {
+                Text(message)
+                    .font(.callout)
+                    .foregroundColor(.red)
+            }
+            if model.shareLinks.isEmpty {
+                Text(L10n.t("暂无共享链接", "No shared links"))
+                    .foregroundColor(.secondary)
+            }
+            ForEach(model.shareLinks) { link in
+                HStack(spacing: 8) {
+                    Image(systemName: "link")
+                        .foregroundColor(.secondary)
+                    Text(link.title)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if link.password != nil {
+                        Image(systemName: "lock")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button(L10n.t("移除", "Remove")) {
+                        model.removeShareLink(link.id)
                     }
                 }
             }

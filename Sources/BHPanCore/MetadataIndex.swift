@@ -48,6 +48,33 @@ public enum FinderIdentifiers {
         if docid.hasPrefix(oldPrefix + "/") { return newPrefix + docid.dropFirst(oldPrefix.count) }
         return docid
     }
+
+    /// Virtual container holding saved share links.
+    public static let links = "links"
+    public static let linkSubscriptionPrefix = "link-sub:"
+    public static let linkContentPrefix = "link:"
+
+    public static func linkSubscription(_ linkID: String) -> String {
+        linkSubscriptionPrefix + linkID
+    }
+
+    /// Link content ids are namespaced by link id: the same underlying docid can appear
+    /// both in a library and through a link, and FileProvider identifiers must differ.
+    public static func linkContent(linkID: String, docid: String) -> String {
+        linkContentPrefix + linkID + ":" + docidLeaf(docid)
+    }
+
+    public static func linkID(fromSubscription identifier: String) -> String? {
+        guard identifier.hasPrefix(linkSubscriptionPrefix) else { return nil }
+        return String(identifier.dropFirst(linkSubscriptionPrefix.count))
+    }
+
+    public static func linkID(fromContent identifier: String) -> String? {
+        guard identifier.hasPrefix(linkContentPrefix) else { return nil }
+        let rest = identifier.dropFirst(linkContentPrefix.count)
+        guard let colon = rest.firstIndex(of: ":") else { return nil }
+        return String(rest[..<colon])
+    }
 }
 
 public struct FinderItemRecord: Codable, Equatable, Sendable {
@@ -63,9 +90,11 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
     public var modified: Double
     public var kind: FinderItemKind
     public var category: String?
+    /// Share-link content is read-only in Finder (no writes back to the link).
+    public var readOnly: Bool
 
     public init(id: String, parentId: String, docid: String = "", name: String, isDir: Bool, size: Int64, rev: String,
-                modified: Double, kind: FinderItemKind, category: String? = nil) {
+                modified: Double, kind: FinderItemKind, category: String? = nil, readOnly: Bool = false) {
         self.id = id
         self.parentId = parentId
         self.docid = docid
@@ -76,10 +105,11 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
         self.modified = modified
         self.kind = kind
         self.category = category
+        self.readOnly = readOnly
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, parentId, docid, name, isDir, size, rev, modified, kind, category
+        case id, parentId, docid, name, isDir, size, rev, modified, kind, category, readOnly
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,6 +126,7 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
         modified = try c.decode(Double.self, forKey: .modified)
         kind = try c.decode(FinderItemKind.self, forKey: .kind)
         category = try c.decodeIfPresent(String.self, forKey: .category)
+        readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
     }
 
     public static func categoryRecord(_ category: LibraryCategory) -> FinderItemRecord {

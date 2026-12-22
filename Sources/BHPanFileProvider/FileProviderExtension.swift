@@ -12,6 +12,17 @@ enum FPAction {
 }
 
 func fpMapError(_ error: Error) -> Error {
+    if let linkError = error as? ShareLinkError {
+        switch linkError {
+        case .notFound, .expired:
+            return NSFileProviderError(.noSuchItem)
+        case .notAuthorized:
+            return NSFileProviderError(.notAuthenticated)
+        default:
+            return NSError(domain: NSCocoaErrorDomain, code: NSXPCConnectionReplyInvalid,
+                           userInfo: [NSLocalizedDescriptionKey: linkError.localizedDescription, NSUnderlyingErrorKey: linkError])
+        }
+    }
     if let api = error as? APIError {
         if api.status == 401 { return NSFileProviderError(.notAuthenticated) }
         if api.code == 403002039 { return NSFileProviderError(.filenameCollision) }
@@ -69,6 +80,9 @@ final class BHPanItem: NSObject, NSFileProviderItem {
     }
 
     var capabilities: NSFileProviderItemCapabilities {
+        if record.readOnly {
+            return record.isDir ? [.allowsReading, .allowsContentEnumerating] : [.allowsReading]
+        }
         switch record.kind {
         case .category:
             return [.allowsReading, .allowsContentEnumerating]
@@ -114,6 +128,9 @@ actor FileProviderBackend {
     let configStore: ConfigStore
     let index: MetadataIndex
     let activity: ActivityStore
+    let shareLinkStore: ShareLinkStore
+    let shareLinkClient: ShareLinkClient
+    static let linksFolderName = "共享链接"
 
     private var client: BHPanClient?
     private var clientAccountToken: String = ""
@@ -126,6 +143,8 @@ actor FileProviderBackend {
         self.configStore = ConfigStore(paths: paths)
         self.index = MetadataIndex(fileURL: paths.metadataFile)
         self.activity = ActivityStore(paths: paths)
+        self.shareLinkStore = ShareLinkStore(paths: paths)
+        self.shareLinkClient = ShareLinkClient()
     }
 
     static func debugLog(_ paths: BHPanPaths, _ message: String) {
@@ -192,10 +211,81 @@ actor FileProviderBackend {
         return all
     }
 
+    private func linksRootRecord() -> FinderItemRecord {
+        FinderItemRecord(id: FinderIdentifiers.links, parentId: FinderIdentifiers.root, docid: "", name: Self.linksFolderName,
+                         isDir: true, size: -1, rev: "", modified: 0, kind: .category, readOnly: true)
+    }
+
+    private func subscriptionRecord(_ link: ShareLink) -> FinderItemRecord {
+        FinderItemRecord(id: FinderIdentifiers.linkSubscription(link.id), parentId: FinderIdentifiers.links, docid: "",
+                         name: link.title.isEmpty ? link.id : link.title, isDir: true, size: -1, rev: "",
+                         modified: link.addedAt, kind: .folder, readOnly: true)
+    }
+
+    private func linkContentRecord(_ entry: DirEntry, link: ShareLink, parentId: String) -> FinderItemRecord {
+        FinderItemRecord(id: FinderIdentifiers.linkContent(linkID: link.id, docid: entry.docid), parentId: parentId,
+                         docid: entry.docid, name: entry.name, isDir: entry.isDir, size: entry.size, rev: entry.rev,
+                         modified: entry.modified.timeIntervalSince1970,
+                         kind: entry.isDir ? .folder : .file, readOnly: true)
+    }
+
+    private func isLinkIdentifier(_ identifier: String) -> Bool {
+        identifier == FinderIdentifiers.links
+            || FinderIdentifiers.linkID(fromSubscription: identifier) != nil
+            || FinderIdentifiers.linkID(fromContent: identifier) != nil
+    }
+
     /// Refresh the cached children of a container (root, category, library or folder).
     func children(of container: String) async throws -> [FinderItemRecord] {
         if container == FinderIdentifiers.root {
-            return LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
+            var records = LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
+            if !shareLinkStore.load().isEmpty {
+                records.append(linksRootRecord())
+            }
+            await index.setChildren(of: FinderIdentifiers.root, records: records)
+            await index.save()
+            return records
+        }
+        if container == FinderIdentifiers.links {
+            let links = shareLinkStore.load()
+            let records = links.map(subscriptionRecord)
+            let previous = await index.children(of: FinderIdentifiers.links)
+            let currentIds = Set(records.map(\.id))
+            for stale in previous where !currentIds.contains(stale.id) {
+                await index.removeSubtree(stale.id)
+            }
+            await index.setChildren(of: FinderIdentifiers.links, records: records)
+            await index.save()
+            return records
+        }
+        if let linkID = FinderIdentifiers.linkID(fromSubscription: container) {
+            guard let link = shareLinkStore.load().first(where: { $0.id == linkID }) else {
+                throw NSFileProviderError(.noSuchItem)
+            }
+            let entries = try await shareLinkClient.entries(for: link)
+            let records: [FinderItemRecord]
+            if entries.count == 1, entries[0].isDir {
+                let kids = try await shareLinkClient.listDir(link, docid: entries[0].docid)
+                records = kids.map { linkContentRecord($0, link: link, parentId: container) }
+            } else {
+                records = entries.map { linkContentRecord($0, link: link, parentId: container) }
+            }
+            await index.setChildren(of: container, records: records)
+            await index.save()
+            return records
+        }
+        if let linkID = FinderIdentifiers.linkID(fromContent: container) {
+            guard let link = shareLinkStore.load().first(where: { $0.id == linkID }) else {
+                throw NSFileProviderError(.noSuchItem)
+            }
+            guard let parent = await index.record(container), parent.isDir else {
+                throw NSFileProviderError(.noSuchItem)
+            }
+            let kids = try await shareLinkClient.listDir(link, docid: parent.docid)
+            let records = kids.map { linkContentRecord($0, link: link, parentId: container) }
+            await index.setChildren(of: container, records: records)
+            await index.save()
+            return records
         }
         if let category = FinderIdentifiers.asCategory(container) {
             let libs = try await libraries(in: category)
@@ -229,6 +319,18 @@ actor FileProviderBackend {
         if identifier == FinderIdentifiers.root {
             return nil
         }
+        if identifier == FinderIdentifiers.links {
+            return shareLinkStore.load().isEmpty ? nil : linksRootRecord()
+        }
+        if let linkID = FinderIdentifiers.linkID(fromSubscription: identifier) {
+            if let cached = await index.record(identifier) { return cached }
+            guard let link = shareLinkStore.load().first(where: { $0.id == linkID }) else { return nil }
+            return subscriptionRecord(link)
+        }
+        if let linkID = FinderIdentifiers.linkID(fromContent: identifier),
+           !shareLinkStore.load().contains(where: { $0.id == linkID }) {
+            return nil
+        }
         if let category = FinderIdentifiers.asCategory(identifier) {
             return FinderItemRecord.categoryRecord(category)
         }
@@ -246,6 +348,9 @@ actor FileProviderBackend {
     }
 
     func fetch(identifier: String) async throws -> (URL, FinderItemRecord) {
+        if FinderIdentifiers.linkID(fromContent: identifier) != nil {
+            return try await fetchLinkContent(identifier: identifier)
+        }
         let api = try currentClient()
         guard let record = try await record(for: identifier), record.kind == .file else {
             throw NSFileProviderError(.noSuchItem)
@@ -271,12 +376,38 @@ actor FileProviderBackend {
         return (tmp, fresh)
     }
 
+    private func fetchLinkContent(identifier: String) async throws -> (URL, FinderItemRecord) {
+        guard let linkID = FinderIdentifiers.linkID(fromContent: identifier),
+              let link = shareLinkStore.load().first(where: { $0.id == linkID }),
+              var record = await index.record(identifier), record.kind == .file else {
+            throw NSFileProviderError(.noSuchItem)
+        }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
+        let transfer = activity.begin(kind: .download, name: record.name, size: record.size)
+        do {
+            _ = try await shareLinkClient.download(link, docid: record.docid, rev: record.rev, to: tmp)
+        } catch {
+            activity.end(transfer, ok: false)
+            throw error
+        }
+        activity.end(transfer, ok: true)
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: tmp.path),
+           let size = (attrs[.size] as? NSNumber)?.int64Value {
+            record.size = size
+        }
+        record.modified = Date().timeIntervalSince1970
+        await index.set([record])
+        await index.save()
+        return (tmp, record)
+    }
+
     /// Returns (newItemsOrUpdated, deletedIds, nextAnchor) for change enumeration.
     func changes(of container: String) async throws -> (updated: [FinderItemRecord], deleted: [String], anchor: String) {
         let old = Set(await index.children(of: container).map(\.id))
         let fresh = try await children(of: container)
         let newIds = Set(fresh.map(\.id))
-        let deleted = container == FinderIdentifiers.root ? [] : Array(old.subtracting(newIds))
+        let deleted = Array(old.subtracting(newIds))
         let anchor = "1:\(Int(Date().timeIntervalSince1970))"
         return (fresh, deleted, anchor)
     }
@@ -284,6 +415,7 @@ actor FileProviderBackend {
     // MARK: Write
 
     func create(parentId: String, name: String, isDir: Bool, contentType: UTType, contentsURL: URL?) async throws -> FinderItemRecord {
+        guard !isLinkIdentifier(parentId) else { throw NSFileProviderError(.cannotSynchronize) }
         guard parentId != FinderIdentifiers.root, FinderIdentifiers.asCategory(parentId) == nil else {
             // Creating directly under root/category is not allowed; Finder normally hides add there.
             throw NSFileProviderError(.cannotSynchronize)
@@ -326,6 +458,7 @@ actor FileProviderBackend {
     }
 
     func modify(identifier: String, name: String?, parentId: String?, contentsURL: URL?) async throws -> FinderItemRecord {
+        guard !isLinkIdentifier(identifier) else { throw NSFileProviderError(.cannotSynchronize) }
         guard let existing = try await record(for: identifier) else { throw NSFileProviderError(.noSuchItem) }
         var record = existing
         guard record.kind == .file || record.kind == .folder else { throw NSFileProviderError(.cannotSynchronize) }
@@ -380,6 +513,7 @@ actor FileProviderBackend {
     }
 
     func delete(identifier: String) async throws {
+        guard !isLinkIdentifier(identifier) else { throw NSFileProviderError(.cannotSynchronize) }
         guard let existing = try await self.record(for: identifier) else { throw NSFileProviderError(.noSuchItem) }
         let record = existing
         if record.kind == .library || record.kind == .category { throw NSFileProviderError(.cannotSynchronize) }
@@ -443,12 +577,6 @@ final class BHPanEnumerator: NSObject, NSFileProviderEnumerator {
     }
 
     func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
-        if container == .rootContainer {
-            let cats = LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
-            observer.didEnumerate(cats.map { BHPanItem(record: $0) })
-            observer.finishEnumerating(upTo: nil)
-            return
-        }
         let key = containerKey
         Task {
             do {
@@ -463,12 +591,6 @@ final class BHPanEnumerator: NSObject, NSFileProviderEnumerator {
     }
 
     func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
-        if container == .rootContainer {
-            let cats = LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
-            observer.didUpdate(cats.map { BHPanItem(record: $0) })
-            observer.finishEnumeratingChanges(upTo: NSFileProviderSyncAnchor(Data("1".utf8)), moreComing: false)
-            return
-        }
         let key = containerKey
         Task {
             do {

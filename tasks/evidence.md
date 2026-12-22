@@ -300,3 +300,46 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
 - 76 tests in 3 suites pass; `dist/BHPan-0.4.0.zip` built.
 - Not live-verified: rename/move driven from Finder (needs the running app + user's
   consent); CLI/API path, unit logic and cache migration are verified.
+
+## 2026-12-23 (v0.5.0) — shared links (subscriptions)
+
+### API probes (live, BUAA; all probe links deleted and probe folders removed)
+
+- Link URL `https://bhpan.buaa.edu.cn/link/<ID>`. Public metadata (no auth):
+  `GET /api/shared-link/v1/links/<ID>` → `{id, title, expires_at, password_required,
+  verify_mobile, type, item:{belongs_to,type}}`; bogus/revoked → 400 `400007001`.
+  `expires_at` "1970-01-01T08:00:00+08:00" = never.
+- Open link: `GET /link/<ID>` → 302 with `Set-Cookie: link_token:<ID>=ory_at_…` (Bearer
+  token, ~1 h anchor) to `/anyshare/link/<ID>?...&password_required=false&item_type=…`.
+  With `Authorization: Bearer <token>`: `GET /entry-item` returns the shared entries (for
+  the sample link: one folder "…\Computer Science Group Project Submission", docid
+  `gns://9192…/911B6B7E…`); `POST /dir/list {docid}` lists it and nested subfolders;
+  `POST /file/osdownload` returns a working signed URL (downloaded 187 MB Ore_miner.zip,
+  PK zip).
+- Password-protected link: `GET /link/<ID>` → 200 HTML form (`<form action="/link"
+  method="POST">`, hidden inputs `id, type, password_required, verify_mobile, title,
+  expires_at, item_type, belongs_to, …` + `password`). `POST /link` form-encoded with all
+  hidden fields + password → 302 + `link_token:<ID>` (and `linkConfig`); wrong code → 201
+  HTML, no cookie. Bearer access then works. `verify_mobile` links (SMS) not supported —
+  detected via metadata and rejected.
+- Created test links via owner API `POST /api/shared-link/v1/document/anonymous {item:
+  {id, type, allow:[display,preview,download]}, title, expires_at, password, verify_mobile,
+  limited_times}` (201 `{id}`); deleted with `DELETE /shared-link/v1/document/anonymous/
+  <id>` (204). Links disappear when their target folder is deleted (400007001 afterwards).
+- URLSession notes: ephemeral config gives an isolated readable `httpCookieStorage`;
+  `data(for:delegate:)` with a `willPerformHTTPRedirection` delegate returning nil stops
+  the 302 and exposes the `Set-Cookie` cookies. URLSession stores the `link_token` cookie.
+- `bhpan link` live: sample link prints title + 11 zips; single-file download also tested
+  with a temp link (2400 bytes, byte-identical); bogus id → `链接不存在
+  或已失效`; temp password link: no code → `该链接需要提取码`, wrong → `提取码不正确`,
+  right → lists entries.
+- Implementation: `ShareLinks.swift` (ShareLink, ShareLinkInfo, ShareLinkError,
+  ShareLinkStore links.json 0600, ShareLinkClient actor with token cache + 401 refresh +
+  form parsing/encoding + entry/listDir/osdownload), `linksFile` in BHPanPaths,
+  namespaced ids `link:<link-id>:<leaf>` / `link-sub:<id>` / virtual `links`,
+  `FinderItemRecord.readOnly`, extension routing (root `共享链接` only when ≥1 link,
+  subscription folder flattens a single shared folder, read-only capabilities, write
+  guards, root change enumeration via cache), AppModel + Settings section, CLI `link`.
+- 82 tests in 4 suites pass; dist/BHPan-0.5.0.zip built.
+- Not live-verified: Finder enumeration/download of 共享链接 and the Settings UI (needs
+  the running app + user's consent).

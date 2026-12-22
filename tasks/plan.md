@@ -99,6 +99,14 @@ selective libraries, conflict copies, a CLI, and honest sync state.
 - [x] Task 37: backend `modify` handles rename/move/contents in one call; collision → `filenameCollision`; `modifyItem` returns no pending fields
 - [x] Task 38: CLI `bhpan mv` (rename/move via path resolution); live CLI round trip verified; 76 tests green
 
+## v5 — shared links (subscriptions)
+
+- [x] Task 39: probe share-link API on BUAA: public info endpoint, `/link/<id>` token cookie as Bearer, anonymous `entry-item`/`dir/list`/`osdownload`, nested folders, password form POST `/link`, collision-free docids
+- [x] Task 40: `ShareLink` model + `ShareLinkStore` (`links.json` 0600) + `ShareLinkClient` (token cache, password form, 401 refresh, parsers) + 6 unit tests
+- [x] Task 41: CLI `bhpan link <url> [--password] [--json]` and single-file download; live-verified open link, password link (missing/wrong/right), byte-identical download
+- [x] Task 42: FileProvider: `共享链接` root folder (only when ≥1 link), subscription folders, namespaced read-only records, listing/download routing, write guards, root change enumeration
+- [x] Task 43: Settings "共享链接" section (add URL + extraction code, list, remove) with validation; 82 tests green
+
 ### Phase 5: Ship
 - [x] Task 13: README, AGENTS.md, intent doc, CI workflow, LICENSE, initial commits
 

@@ -28,12 +28,19 @@ final class AppModel: ObservableObject {
     @Published var loginPassword = ""
     @Published var loginBusy = false
     @Published var loginMessage: String?
+    @Published var shareLinks: [ShareLink] = []
+    @Published var linkInput = ""
+    @Published var linkPasswordInput = ""
+    @Published var linkBusy = false
+    @Published var linkMessage: String?
 
     let paths: BHPanPaths
     private let sessionStore: SessionStore
     private let configStore: ConfigStore
     private let stateStore: SyncStateStore
     private let activityStore: ActivityStore
+    private let shareLinkStore: ShareLinkStore
+    private let shareLinkClient = ShareLinkClient()
     private var stateFile: SyncStateFile
     private var syncTask: Task<Void, Never>?
     private var monitorTask: Task<Void, Never>?
@@ -52,6 +59,7 @@ final class AppModel: ObservableObject {
         let sessionStore = SessionStore(paths: paths)
         let configStore = ConfigStore(paths: paths)
         let stateStore = SyncStateStore(paths: paths)
+        let shareLinkStore = ShareLinkStore(paths: paths)
         let config = configStore.load()
         let session = sessionStore.load()
 
@@ -60,11 +68,13 @@ final class AppModel: ObservableObject {
         self.configStore = configStore
         self.stateStore = stateStore
         self.activityStore = ActivityStore(paths: paths)
+        self.shareLinkStore = shareLinkStore
         self.config = config
         self.localRootText = config.localRoot
         self.session = session
         self.stateFile = stateStore.load()
         self.enabledIds = Set(config.enabledLibraryIds)
+        self.shareLinks = shareLinkStore.load()
         L10n.apply(config.language)
         self.domainEnabled = FinderLocation.isEnabled()
         self.statusText = session == nil ? L10n.t("未登录", "Signed out") : L10n.t("准备就绪", "Ready")
@@ -327,6 +337,67 @@ final class AppModel: ObservableObject {
         refreshDomainStatus()
         onboardingStep = 0
         onOnboardingFinished?()
+    }
+
+    // MARK: - Shared links
+
+    func refreshShareLinks() {
+        shareLinks = shareLinkStore.load()
+    }
+
+    func addShareLink() async {
+        let raw = linkInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !linkBusy else { return }
+        guard let linkID = ShareLinkClient.linkID(from: raw) else {
+            linkMessage = L10n.t("链接格式不正确", "That is not a share link")
+            return
+        }
+        linkBusy = true
+        linkMessage = nil
+        defer { linkBusy = false }
+        do {
+            let info = try await shareLinkClient.info(linkID: linkID)
+            if info.isExpired() {
+                linkMessage = L10n.t("链接已过期", "This link has expired")
+                return
+            }
+            if info.verifyMobile {
+                linkMessage = L10n.t("该链接需要手机验证，暂不支持", "This link needs phone verification")
+                return
+            }
+            let password = linkPasswordInput.isEmpty ? nil : linkPasswordInput
+            if info.passwordRequired && password == nil {
+                linkMessage = L10n.t("该链接需要提取码", "This link needs an extraction code")
+                return
+            }
+            let title = info.title?.isEmpty == false ? info.title! : linkID
+            let link = ShareLink(id: linkID, url: AuthFlow.defaultServer + "/link/" + linkID, title: title, password: password)
+            _ = try await shareLinkClient.entries(for: link)
+            shareLinks = try shareLinkStore.add(link)
+            linkInput = ""
+            linkPasswordInput = ""
+            FinderLocation.signalChange()
+        } catch let error as ShareLinkError {
+            switch error {
+            case .passwordRequired: linkMessage = L10n.t("该链接需要提取码", "This link needs an extraction code")
+            case .wrongPassword: linkMessage = L10n.t("提取码不正确", "Wrong extraction code")
+            case .notFound: linkMessage = L10n.t("链接不存在或已失效", "Link not found or revoked")
+            case .expired: linkMessage = L10n.t("链接已过期", "This link has expired")
+            case .mobileVerification: linkMessage = L10n.t("该链接需要手机验证，暂不支持", "This link needs phone verification")
+            default: linkMessage = error.localizedDescription
+            }
+        } catch {
+            linkMessage = error.localizedDescription
+        }
+    }
+
+    func removeShareLink(_ linkID: String) {
+        do {
+            shareLinks = try shareLinkStore.remove(id: linkID)
+            FinderLocation.signalChange()
+        } catch {
+            linkMessage = error.localizedDescription
+        }
     }
 
     // MARK: - Config

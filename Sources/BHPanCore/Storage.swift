@@ -30,6 +30,7 @@ public struct BHPanPaths: Sendable {
     public var configFile: URL { root.appendingPathComponent("config.json") }
     public var stateFile: URL { root.appendingPathComponent("sync-state.json") }
     public var metadataFile: URL { root.appendingPathComponent("metadata.json") }
+    public var linksFile: URL { root.appendingPathComponent("links.json") }
     public var tempDir: URL { root.appendingPathComponent("tmp", isDirectory: true) }
 
     public func ensureRoot() throws {

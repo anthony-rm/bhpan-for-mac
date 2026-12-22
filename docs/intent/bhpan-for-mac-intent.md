@@ -34,9 +34,14 @@ native Finder location with on-demand downloads, plus a CLI for scripts.
   Settings) and **granular settings** (account, location status/reveal/enable,
   per-library toggles grouped by category, optional mirror, language).
 - **Bilingual UI** 中文 / English, system-following with manual override.
+- **Shared links** (`共享链接` in Finder, read-only): save 外链 links from Settings
+  (`links.json`, 0600, optional extraction code); anonymous access via the link token
+  (`/link/<id>` cookie used as Bearer, password form POST when protected); browse and
+  download through `entry-item` / `dir/list` / `osdownload`; namespaced identifiers so a
+  link to your own folder does not collide with the library view; CLI `bhpan link`.
 - **Optional local mirror** (original conflict-safe sync engine) off by default;
   CLI `sync` still available.
-- CLI `bhpan login|logout|whoami|status|ls|mkdir|upload|download|mv|rm|sync`.
+- CLI `bhpan login|logout|whoami|status|ls|mkdir|upload|download|mv|link|rm|sync`.
 - Ad-hoc signed app + appex built without Xcode (`_NSExtensionMain` entry,
   sandbox + app-group + temporary path exception); zip distribution; CI.
 

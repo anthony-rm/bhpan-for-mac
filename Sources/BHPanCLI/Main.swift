@@ -41,6 +41,7 @@ enum Cli {
         case "upload": try await upload(rest)
         case "download": try await download(rest)
         case "mv": try await mv(rest)
+        case "link": try await link(rest)
         case "rm": try await rm(rest)
         case "sync": try await sync(rest)
         case "help", "--help", "-h": printUsage()
@@ -299,6 +300,60 @@ enum Cli {
         print("已移动 \(source) → \(destination)")
     }
 
+    static func link(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard let raw = parsed.positionals.first else {
+            throw CliError(message: "用法: bhpan link <分享链接> [--password *** [--json]")
+        }
+        guard let linkID = ShareLinkClient.linkID(from: raw) else { throw CliError(message: "链接格式不正确") }
+        var server = AuthFlow.defaultServer
+        if let url = URL(string: raw), let scheme = url.scheme, let host = url.host {
+            server = scheme + "://" + host
+        }
+        let password = parsed.options["--password"] ?? ProcessInfo.processInfo.environment["BHPAN_LINK_PASSWORD"]
+        let client = ShareLinkClient(server: server)
+        let info = try await client.info(linkID: linkID)
+        let link = ShareLink(id: linkID, url: server + "/link/" + linkID, title: info.title ?? linkID,
+                             password: (password?.isEmpty ?? true) ? nil : password)
+        var entries = try await client.entries(for: link)
+        if entries.count == 1, entries[0].isDir {
+            entries = try await client.listDir(link, docid: entries[0].docid)
+        }
+        if parsed.positionals.count >= 3 {
+            let wanted = parsed.positionals[1]
+            let destination = URL(fileURLWithPath: (parsed.positionals[2] as NSString).expandingTildeInPath)
+            guard let entry = entries.first(where: { $0.name == wanted }) else { throw CliError(message: "未找到: \(wanted)") }
+            guard !entry.isDir else { throw CliError(message: "不支持下载整个目录") }
+            let length = try await client.download(link, docid: entry.docid, rev: entry.rev, to: destination)
+            print("已下载 \(destination.path) (\(length) B)")
+            return
+        }
+        if parsed.flags.contains("--json") {
+            let payload: [String: Any] = [
+                "id": linkID, "title": link.title, "passwordRequired": info.passwordRequired,
+                "expiresAt": info.expiresAt ?? "", "entries": entries.map { entry -> [String: Any] in
+                    ["name": entry.name, "docid": entry.docid, "isDir": entry.isDir, "size": entry.size, "rev": entry.rev]
+                },
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
+                print(String(decoding: data, as: UTF8.self))
+            }
+            return
+        }
+        print("标题: \(link.title)")
+        if let expires = info.expiresDate {
+            print("有效期至: \(ISO8601DateFormatter().string(from: expires))")
+        } else {
+            print("有效期: 永久")
+        }
+        if info.passwordRequired { print("需要提取码: 是") }
+        if info.verifyMobile { print("需要手机验证: 是") }
+        for entry in entries {
+            let size = entry.isDir ? "-" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
+            print("\(entry.isDir ? "d" : "-")  \(size)\t\(entry.name)")
+        }
+    }
+
     static func rm(_ args: [String]) async throws {
         let parsed = parse(args)
         guard let remote = parsed.positionals.first else { throw CliError(message: "用法: bhpan rm <远端路径>") }
@@ -409,6 +464,8 @@ enum Cli {
           upload <本地文件> <远端目录>
           download <远端文件> [本地路径]
           mv <远端源> <远端目标> 移动或重命名文件/目录
+          link <分享链接> [--password 提取码] [--json]
+                                查看分享链接内容；`link <链接> <文件名> <本地路径>` 下载单个文件
           rm <远端路径>
           sync [--root <远端目录> --dest <本地目录>] [--watch] [--json]
                                 同步已启用的文档库；或同步指定目录到本地
