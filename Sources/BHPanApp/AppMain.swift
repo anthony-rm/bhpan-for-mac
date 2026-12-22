@@ -30,6 +30,45 @@ enum BHPanAppMain {
             }
             return
         }
+        if CommandLine.arguments.contains("--probe-list") {
+            _ = NSApplication.shared
+            let raw = CommandLine.arguments.drop(while: { $0 != "--probe-list" }).dropFirst().first ?? ""
+            let url = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
+            var coordError: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+                do {
+                    let names = try FileManager.default.contentsOfDirectory(atPath: readURL.path)
+                    print("entries(\(names.count)):", names.sorted())
+                } catch {
+                    do {
+                        let data = try Data(contentsOf: readURL)
+                        print("file bytes(\(data.count)) prefix:", String(decoding: data.prefix(32), as: UTF8.self))
+                    } catch {
+                        print("list/read error:", error)
+                    }
+                }
+            }
+            if let coordError { print("coord error:", coordError.localizedDescription) }
+            return
+        }
+        if CommandLine.arguments.contains("--probe-signal") {
+            _ = NSApplication.shared
+            let manager = FinderLocation.manager
+            let sem1 = DispatchSemaphore(value: 0)
+            manager?.signalEnumerator(for: .rootContainer) { error in
+                print("signal root:", error?.localizedDescription ?? "ok")
+                sem1.signal()
+            }
+            _ = sem1.wait(timeout: .now() + 10)
+            let sem2 = DispatchSemaphore(value: 0)
+            manager?.signalEnumerator(for: .workingSet) { error in
+                print("signal workingSet:", error?.localizedDescription ?? "ok")
+                sem2.signal()
+            }
+            _ = sem2.wait(timeout: .now() + 10)
+            Thread.sleep(forTimeInterval: 3)
+            return
+        }
         if CommandLine.arguments.contains("--probe-root") {
             _ = NSApplication.shared
             let manager = FinderLocation.manager

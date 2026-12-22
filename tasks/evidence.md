@@ -347,3 +347,30 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   `Edit Undo[z] Redo[z] Cut[x] Copy[c] Paste[v] Select All[a]`.
 - Not live-verified: Finder enumeration/download of 共享链接 and the Settings UI (needs
   the running app + user's consent).
+- Follow-up diagnosis (user: link added, no 共享链接 folder in Finder): the extension's
+  `currentSyncAnchor` returned a constant `"1"` while `enumerateChanges` returned
+  `"1:<epoch>"`, so FileProvider's daemon never saw the anchor advance after
+  `signalEnumerator` and never asked for changes; root items stayed cached from before.
+  Fix: `currentSyncAnchor` now returns the time-based anchor (`BHPanEnumerator.anchorNow()`)
+  and `changes(of:)` diffs fresh children against the cached ones (only changed/deleted
+  ids reported). Also confirmed from daemon logs: `signalEnumerator` while the container
+  has no active enumerator is queued ("not launching it"), so the fix relies on the
+  anchor mismatch to trigger change enumeration when the location is opened. Extension
+  debug logging now covers enumerate errors; `BHPanApp --probe-root` headless hook prints
+  the visible root entries. 82 tests green, zip rebuilt.
+  - Second diagnosis (still missing): the daemon logs `signalled for item at … without
+  active enumerators, not launching it` for `.rootContainer` — a root signal is dropped
+  when Finder isn't holding an extension-backed enumerator for root (root is served from
+  the FPFS snapshot). Signalling `.workingSet` does create an active enumerator and calls
+  our `enumerateChanges(workingSet)` (confirmed in fp-debug.log). Fix: `children(of:
+  workingSet)` now also returns the `links` root record when ≥1 subscription exists; a
+  matching `didDeleteItems(["links"])` is sent from `changes(workingSet)` when the last
+  link is removed (tracked via the cached record). That propagates `共享链接` into the
+  root FPFS snapshot.
+  - Verified end-to-end headlessly with signed-app hooks (`--probe-list <path>`:
+  NSFileCoordinator list / Data read): root shows `共享链接` → `本科毕设` → 8 entries;
+  deeper folders (`开题答辩`, `组会纪要`) enumerate files; reading
+  `组会纪要/1218纪要.docx` through FileProvider materialised 15,485 bytes (PK/docx)
+  and logged the download in `activity.json`. `--probe-signal` signals root+workingSet
+  and `--probe-root` lists the visible root. Extension debug logging: bounded 500 KB,
+  errors only.

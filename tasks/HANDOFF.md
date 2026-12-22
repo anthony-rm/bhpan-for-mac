@@ -4,7 +4,8 @@ Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD adds v0.5.0 (shared-link subscriptions, CLI `link`).
+2. `git log --oneline -5` → HEAD: shared links visible in Finder (root `共享链接` now
+   propagated through the working-set enumerator; change enumeration uses a time anchor).
 3. `./scripts/verify.sh` (82 tests, 4 suites) — green at handoff.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless check:
@@ -73,6 +74,10 @@ the user confirms the report is fixed).
 ./scripts/verify.sh
 ./scripts/build_app.sh          # → dist/BHPan.app + dist/BHPan-0.5.0.zip
 dist/BHPan.app/Contents/MacOS/BHPanApp --probe-domain   # headless: plist=… probe=…
+dist/BHPan.app/Contents/MacOS/BHPanApp --probe-signal   # headless: signal root + workingSet
+dist/BHPan.app/Contents/MacOS/BHPanApp --probe-list "<visible path>"  # headless: list dir / read file
+dist/BHPan.app/Contents/MacOS/BHPanApp --probe-root     # headless: signal root + list visible root
+dist/BHPan.app/Contents/MacOS/BHPanApp --probe-menu      # headless: Edit menu entries
 BHPAN_HOME=/tmp/bhpan-x .build/debug/bhpan status
 fileproviderctl dump | grep -A8 bhpan
 plutil -p ~/Library/Application\ Support/FileProvider/com.anthonyrm.bhpan.fileprovider/Domains.plist

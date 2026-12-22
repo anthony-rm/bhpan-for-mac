@@ -149,13 +149,19 @@ actor FileProviderBackend {
 
     static func debugLog(_ paths: BHPanPaths, _ message: String) {
         let url = paths.root.appendingPathComponent("fp-debug.log")
+        let fm = FileManager.default
         let line = ISO8601DateFormatter().string(from: Date()) + " " + message + "\n"
+        if let attrs = try? fm.attributesOfItem(atPath: url.path),
+           let size = (attrs[.size] as? NSNumber)?.intValue, size > 500_000 {
+            try? Data(line.utf8).write(to: url)
+            return
+        }
         if let handle = try? FileHandle(forWritingTo: url) {
             handle.seekToEndOfFile()
             handle.write(Data(line.utf8))
             try? handle.close()
         } else {
-            try? FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+            try? fm.createDirectory(at: paths.root, withIntermediateDirectories: true)
             try? Data(line.utf8).write(to: url)
         }
     }
@@ -304,6 +310,11 @@ actor FileProviderBackend {
             let libs = try await allLibraries()
             var records: [FinderItemRecord] = []
             for lib in libs { records.append(await stabilized(FinderItemRecord.libraryRecord(lib))) }
+            if !shareLinkStore.load().isEmpty {
+                records.append(linksRootRecord())
+            }
+            await index.setChildren(of: container, records: records)
+            await index.save()
             return records
         }
         guard let parent = try await record(for: container), parent.isDir else {
@@ -410,10 +421,18 @@ actor FileProviderBackend {
     /// Returns (changedItems, deletedIds, nextAnchor) for change enumeration.
     func changes(of container: String) async throws -> (updated: [FinderItemRecord], deleted: [String], anchor: String) {
         let previous = Dictionary(uniqueKeysWithValues: await index.children(of: container).map { ($0.id, $0) })
+        let hadLinksRecord = await index.record(FinderIdentifiers.links) != nil
         let fresh = try await children(of: container)
         let freshById = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0) })
         let updated = fresh.filter { previous[$0.id] != $0 }
-        let deleted = previous.keys.filter { freshById[$0] == nil }
+        var deleted = previous.keys.filter { freshById[$0] == nil }
+        // The working set holds records whose parent is the root, so removals there are
+        // not visible through index.children(of: workingSet): detect the links folder
+        // disappearing via its cached record instead.
+        if container == FinderIdentifiers.workingSet, hadLinksRecord, shareLinkStore.load().isEmpty {
+            deleted.append(FinderIdentifiers.links)
+            await index.remove(FinderIdentifiers.links)
+        }
         return (updated, deleted, BHPanEnumerator.anchorNow())
     }
 
