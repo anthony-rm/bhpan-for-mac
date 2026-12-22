@@ -18,7 +18,12 @@ public enum BHPanShared {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         let plist = support.appendingPathComponent("FileProvider/\(extensionBundleID)/Domains.plist")
-        guard let data = try? Data(contentsOf: plist),
+        return domainEnabled(domainIdentifier: domainIdentifier, plistURL: plist)
+    }
+
+    /// Parses a persisted FileProvider `Domains.plist` document (testable without the system file).
+    public static func domainEnabled(domainIdentifier: String, plistURL: URL) -> Bool {
+        guard let data = try? Data(contentsOf: plistURL),
               let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let record = root[domainIdentifier] as? [String: Any] else { return false }
         return (record["Enabled"] as? Bool) ?? false

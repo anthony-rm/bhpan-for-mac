@@ -98,3 +98,21 @@ struct ActivityTests {
         try? fm.removeItem(at: root.deletingLastPathComponent().appendingPathComponent("bhpan-cache"))
     }
 }
+
+@Suite("Domain enablement plist parsing")
+struct DomainPlistTests {
+    @Test func parsesEnabledFlag() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bhpan-plist-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("Domains.plist")
+        let trueData = try PropertyListSerialization.data(fromPropertyList: ["bhpan": ["Enabled": true, "DisplayName": "北航云盘"]], format: .xml, options: 0)
+        try trueData.write(to: url)
+        #expect(BHPanShared.domainEnabled(domainIdentifier: "bhpan", plistURL: url))
+        let falseData = try PropertyListSerialization.data(fromPropertyList: ["bhpan": ["Enabled": false]], format: .binary, options: 0)
+        try falseData.write(to: url)
+        #expect(!BHPanShared.domainEnabled(domainIdentifier: "bhpan", plistURL: url))
+        #expect(!BHPanShared.domainEnabled(domainIdentifier: "other", plistURL: url))
+        #expect(!BHPanShared.domainEnabled(domainIdentifier: "bhpan", plistURL: dir.appendingPathComponent("missing.plist")))
+        try? FileManager.default.removeItem(at: dir)
+    }
+}

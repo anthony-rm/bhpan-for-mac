@@ -23,18 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onStatusChange = { [weak self] in self?.refreshStatusItem() }
         model.start()
         refreshStatusItem()
-        // Dev hook for screenshots: BHPAN_OPEN_SETTINGS=1 jumps straight to settings (logged in) or step 3.
-        if ProcessInfo.processInfo.environment["BHPAN_OPEN_SETTINGS"] == "1" {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                guard let self else { return }
-                if self.model.session != nil {
-                    self.showSettings()
-                } else {
-                    self.model.onboardingStep = 3
-                    self.showOnboarding()
-                }
-            }
-        }
+
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

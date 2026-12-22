@@ -38,6 +38,7 @@ final class AppModel: ObservableObject {
     private var syncTask: Task<Void, Never>?
     private var monitorTask: Task<Void, Never>?
     private var cacheScanRunning = false
+    private var enabledProbeRunning = false
     private var client: BHPanClient?
 
     var onStatusChange: (() -> Void)?
@@ -74,10 +75,6 @@ final class AppModel: ObservableObject {
             Task { await bootstrapLoggedIn() }
         } else {
             onboardingStep = 0
-            // Dev hook: BHPAN_ONBOARD_STEP=1|2|3 opens the onboarding at that step (screenshots/tests).
-            if let raw = ProcessInfo.processInfo.environment["BHPAN_ONBOARD_STEP"], let step = Int(raw) {
-                onboardingStep = min(max(step, 0), 3)
-            }
             onNeedsLogin?()
         }
     }
@@ -103,11 +100,15 @@ final class AppModel: ObservableObject {
     }
 
     private func monitorTick(tick: Int) async {
-        let enabled = FinderLocation.isEnabled()
-        if enabled != domainEnabled {
-            domainEnabled = enabled
-            updateStatus(statusLine())
-            onStatusChange?()
+        if tick % 3 == 0 {
+            await refreshEnabledState()
+        } else {
+            let plistEnabled = FinderLocation.isEnabled()
+            if plistEnabled != domainEnabled {
+                domainEnabled = plistEnabled
+                updateStatus(statusLine())
+                onStatusChange?()
+            }
         }
         let snapshot = activityStore.snapshot()
         if snapshot != activity {
@@ -270,8 +271,28 @@ final class AppModel: ObservableObject {
     // MARK: - Finder location
 
     func refreshDomainStatus() {
-        domainEnabled = FinderLocation.isEnabled()
-        updateStatus(statusLine())
+        let plistEnabled = FinderLocation.isEnabled()
+        if plistEnabled != domainEnabled {
+            domainEnabled = plistEnabled
+            updateStatus(statusLine())
+            onStatusChange?()
+        }
+        Task { await refreshEnabledState() }
+    }
+
+    /// Authoritative check via FileProvider (the plist can lag or disagree with the live
+    /// System Settings switch). Falls back to the plist when the probe is inconclusive.
+    private func refreshEnabledState() async {
+        guard !enabledProbeRunning else { return }
+        enabledProbeRunning = true
+        defer { enabledProbeRunning = false }
+        let probed = await FinderLocation.probeEnabled()
+        let enabled = probed ?? FinderLocation.isEnabled()
+        if enabled != domainEnabled {
+            domainEnabled = enabled
+            updateStatus(statusLine())
+            onStatusChange?()
+        }
     }
 
     private func statusLine() -> String {

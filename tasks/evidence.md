@@ -236,3 +236,15 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   it every second. Unit-tested (active→recent, persistence, pruning, cap, quota
   decoding, cache analyzer path resolution + allocated-byte accounting).
 - `scripts/verify.sh`: 72 tests in 2 suites pass. `scripts/build_app.sh` → 0.3.0.
+
+## 2026-12-22 (v0.3.1) — enablement detection
+
+- Reported: app still shows "Enable in System Settings" after the System Settings switch is on.
+  The plist flag can lag / disagree with the live switch, so enablement is now ALSO probed
+  behaviourally: `FinderLocation.probeEnabled()` asks FileProvider to list the domain root
+  under `~/Library/CloudStorage` (NSFileCoordinator + contentsOfDirectory) — success = enabled,
+  `NSFileProviderErrorDomain -2011` = disabled, anything else = inconclusive → plist fallback.
+  Polled every 3 s; `refreshDomainStatus()` also triggers an async probe.
+- `BHPanShared.domainEnabled(domainIdentifier:plistURL:)` extracted + unit tested (xml/binary/missing).
+- 73 tests in 3 suites pass; dist/BHPan-0.3.1.zip built (not launched — GUI test instances
+  disturbed the user; do UI checks only with the user's consent or headless).
