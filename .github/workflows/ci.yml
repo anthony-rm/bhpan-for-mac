@@ -1,0 +1,22 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Verify (boundaries + build + tests)
+        run: ./scripts/verify.sh
+      - name: Build app bundle
+        run: ./scripts/build_app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BHPan-app
+          path: dist/BHPan-*.zip
