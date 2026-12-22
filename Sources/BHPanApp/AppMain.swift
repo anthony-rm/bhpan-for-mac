@@ -21,6 +21,15 @@ enum BHPanAppMain {
             print("plist=\(plist) probe=\(probed.map(String.init) ?? "nil")")
             return
         }
+        if CommandLine.arguments.contains("--probe-menu") {
+            _ = NSApplication.shared
+            let menu = AppDelegate.makeMainMenu()
+            for item in menu.items {
+                let entries = (item.submenu?.items ?? []).filter { !$0.isSeparatorItem }
+                print(item.submenu?.title ?? "app", entries.map { "\($0.title)[\($0.keyEquivalent)]" }.joined(separator: " "))
+            }
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         Self.delegate = delegate

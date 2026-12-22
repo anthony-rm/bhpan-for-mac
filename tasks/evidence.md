@@ -341,5 +341,9 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   subscription folder flattens a single shared folder, read-only capabilities, write
   guards, root change enumeration via cache), AppModel + Settings section, CLI `link`.
 - 82 tests in 4 suites pass; dist/BHPan-0.5.0.zip built.
+- Follow-up fix: the app is an accessory (no main menu), so ⌘C/⌘X/⌘V/⌘A/⌘Z never
+  reached SwiftUI text fields; `AppDelegate.makeMainMenu()` now installs a minimal
+  app + Edit menu at launch. `BHPanApp --probe-menu` prints
+  `Edit Undo[z] Redo[z] Cut[x] Copy[c] Paste[v] Select All[a]`.
 - Not live-verified: Finder enumeration/download of 共享链接 and the Settings UI (needs
   the running app + user's consent).
