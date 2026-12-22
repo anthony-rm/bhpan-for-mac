@@ -1,11 +1,11 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23 ~00:20, v0.3.2)
+# Handoff — bhpan-for-mac (state at 2026-12-23 ~01:20, v0.4.0)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD `docs: ...` after v0.3.2 (probe authoritative, `--probe-domain` hook).
-3. `./scripts/verify.sh` (74 tests, 3 suites) — green at handoff.
+2. `git log --oneline -5` → HEAD adds v0.4.0 (rename/move, stable identifiers, CLI `mv`).
+3. `./scripts/verify.sh` (76 tests, 3 suites) — green at handoff.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless check:
    `dist/BHPan.app/Contents/MacOS/BHPanApp --probe-domain` prints `plist=… probe=…` with no UI.
@@ -13,13 +13,15 @@ Resume checklist for a fresh session (profile `macos-swift`, repo
 ## What works (verified live earlier)
 
 - Core + CLI: login (browser OAuth default, password RSA fallback), ls/mkdir/upload/download/
-  rm/sync (conflict copies, baseline deletes), 73 unit tests, live CLI round trip.
+  mv/rm/sync (conflict copies, baseline deletes), 76 unit tests, live CLI round trip.
 - Finder FileProvider extension: domain `bhpan` (北航云盘) built into
   `dist/BHPan.app/Contents/PlugIns/BHPanFileProvider.appex`; enumerates categories →
   libraries → folders → files live; `fetchContents` materialises cloud-only files (19.8 MB
-  zip tested); create/modify(overwrite)/delete write to efast; custom actions
-  `com.anthonyrm.bhpan.action.download` (recursive folder) and `.evict`; metadata cache
-  `metadata.json`; `fileproviderctl evaluate` showed action rules YES.
+  zip tested); create/modify(overwrite)/delete write to efast; rename + move implemented
+  v0.4.0 (stable identifiers from the docid leaf, `docid` stored per record, collision →
+  `filenameCollision`; Finder-driven rename/move not yet verified in a running app);
+  custom actions `com.anthonyrm.bhpan.action.download` (recursive folder) and `.evict`;
+  metadata cache `metadata.json`; `fileproviderctl evaluate` showed action rules YES.
 - App: onboarding wizard (browser login default → libraries → enable in Finder with numbered
   System Settings steps), bilingual zh/en, granular Settings (account + quota bar, Finder
   location state/buttons, Transfers, Storage stats, library checkboxes, optional mirror,
@@ -46,9 +48,8 @@ the user confirms the report is fixed).
 
 ## Pending / next steps (backlog)
 
-- Verify v0.3.1 enablement fix with user; if the probe proves slow/heavy, throttle (e.g.
-  probe every 10 s, plist every 1 s).
-- Rename / move support (`file/rename`, move) — currently Finder shows error.
+- Verify in a running app when the user consents: the System Settings switch flipping the
+  status live, and Finder-driven rename/move (dropped in Finder, new folder).
 - Conflict detection on `modifyItem` (compare baseVersion rev with current; avoid blind
   overwrite).
 - Working-set / change notifications so remote edits appear without reopening.
@@ -60,7 +61,7 @@ the user confirms the report is fixed).
 
 ```
 ./scripts/verify.sh
-./scripts/build_app.sh          # → dist/BHPan.app + dist/BHPan-0.3.2.zip
+./scripts/build_app.sh          # → dist/BHPan.app + dist/BHPan-0.4.0.zip
 dist/BHPan.app/Contents/MacOS/BHPanApp --probe-domain   # headless: plist=… probe=…
 BHPAN_HOME=/tmp/bhpan-x .build/debug/bhpan status
 fileproviderctl dump | grep -A8 bhpan

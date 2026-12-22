@@ -7,9 +7,9 @@ public enum FinderItemKind: String, Codable, Sendable {
     case file
 }
 
-/// Item metadata cached by the Finder extension, keyed by its FileProvider identifier.
-/// Virtual identifiers: the root, the working set and category folders use fixed strings;
-/// libraries, folders and files use their efast docid (gns://…).
+/// Item metadata cached by the Finder extension, keyed by its stable FileProvider identifier
+/// (object-leaf based, so rename/move keep the identifier). Virtual identifiers: the root,
+/// the working set and category folders use fixed strings.
 public enum FinderIdentifiers {
     public static let root = "NSFileProviderRootContainerItemIdentifier"
     public static let workingSet = "NSFileProviderWorkingSetContainerItemIdentifier"
@@ -25,13 +25,37 @@ public enum FinderIdentifiers {
     }
 
     public static func isLibraryOrContent(_ identifier: String) -> Bool {
-        identifier.hasPrefix("gns://")
+        identifier.hasPrefix("gns:")
+    }
+
+    /// efast docids are path-based (`gns://<library>/<folder>/<object>`). The last
+    /// component is the object id, which survives rename and move.
+    public static func docidLeaf(_ docid: String) -> String {
+        guard docid.hasPrefix("gns://") else { return "" }
+        return docid.split(separator: "/").last.map(String.init) ?? ""
+    }
+
+    /// Stable identifier for a docid: derived from the object leaf so a rename or move
+    /// (which changes the docid path) keeps the item identifier.
+    public static func stableIdentifier(forDocid docid: String) -> String {
+        let leaf = docidLeaf(docid)
+        return leaf.isEmpty ? docid : "gns:" + leaf
+    }
+
+    /// Rewrites a path-based docid when an ancestor folder moved.
+    public static func docid(_ docid: String, replacingPrefix oldPrefix: String, with newPrefix: String) -> String {
+        if docid == oldPrefix { return newPrefix }
+        if docid.hasPrefix(oldPrefix + "/") { return newPrefix + docid.dropFirst(oldPrefix.count) }
+        return docid
     }
 }
 
 public struct FinderItemRecord: Codable, Equatable, Sendable {
+    /// Stable FileProvider identifier (object-leaf based; see `FinderIdentifiers`).
     public var id: String
     public var parentId: String
+    /// Current server docid; changes on move because efast docids encode the path.
+    public var docid: String
     public var name: String
     public var isDir: Bool
     public var size: Int64
@@ -40,10 +64,11 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
     public var kind: FinderItemKind
     public var category: String?
 
-    public init(id: String, parentId: String, name: String, isDir: Bool, size: Int64, rev: String,
+    public init(id: String, parentId: String, docid: String = "", name: String, isDir: Bool, size: Int64, rev: String,
                 modified: Double, kind: FinderItemKind, category: String? = nil) {
         self.id = id
         self.parentId = parentId
+        self.docid = docid
         self.name = name
         self.isDir = isDir
         self.size = size
@@ -53,20 +78,42 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
         self.category = category
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, parentId, docid, name, isDir, size, rev, modified, kind, category
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let storedId = try c.decode(String.self, forKey: .id)
+        id = storedId
+        parentId = try c.decode(String.self, forKey: .parentId)
+        // Cache files written before `docid` existed stored the docid in `id`.
+        docid = try c.decodeIfPresent(String.self, forKey: .docid) ?? storedId
+        name = try c.decode(String.self, forKey: .name)
+        isDir = try c.decode(Bool.self, forKey: .isDir)
+        size = try c.decode(Int64.self, forKey: .size)
+        rev = try c.decode(String.self, forKey: .rev)
+        modified = try c.decode(Double.self, forKey: .modified)
+        kind = try c.decode(FinderItemKind.self, forKey: .kind)
+        category = try c.decodeIfPresent(String.self, forKey: .category)
+    }
+
     public static func categoryRecord(_ category: LibraryCategory) -> FinderItemRecord {
         FinderItemRecord(id: FinderIdentifiers.category(category), parentId: FinderIdentifiers.root,
-                         name: category.folderName, isDir: true, size: -1, rev: "", modified: 0,
+                         docid: "", name: category.folderName, isDir: true, size: -1, rev: "", modified: 0,
                          kind: .category, category: category.rawValue)
     }
 
     public static func libraryRecord(_ library: Library) -> FinderItemRecord {
-        FinderItemRecord(id: library.id, parentId: FinderIdentifiers.category(library.category),
-                         name: library.name, isDir: true, size: -1, rev: library.rev ?? "", modified: 0,
+        FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: library.id),
+                         parentId: FinderIdentifiers.category(library.category), docid: library.id, name: library.name,
+                         isDir: true, size: -1, rev: library.rev ?? "", modified: 0,
                          kind: .library, category: library.category.rawValue)
     }
 
     public static func entryRecord(_ entry: DirEntry, parentId: String) -> FinderItemRecord {
-        FinderItemRecord(id: entry.docid, parentId: parentId, name: entry.name, isDir: entry.isDir,
+        FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: entry.docid), parentId: parentId,
+                         docid: entry.docid, name: entry.name, isDir: entry.isDir,
                          size: entry.size, rev: entry.rev, modified: entry.modified.timeIntervalSince1970,
                          kind: entry.isDir ? .folder : .file)
     }
@@ -78,7 +125,7 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
 /// without a network round-trip. Every enumeration refreshes the matching subtree.
 public actor MetadataIndex {
     private struct File: Codable {
-        var version: Int = 1
+        var version: Int = 2
         var items: [String: FinderItemRecord]
     }
 
@@ -127,6 +174,14 @@ public actor MetadataIndex {
     public func record(_ id: String) -> FinderItemRecord? {
         ensureLoaded()
         return items[id]
+    }
+
+    /// Finds an existing record by the object leaf of its docid, so items keep their
+    /// identifier after a move (the docid path changes, the leaf does not).
+    public func record(withDocidLeaf leaf: String) -> FinderItemRecord? {
+        ensureLoaded()
+        guard !leaf.isEmpty else { return nil }
+        return items.values.first { FinderIdentifiers.docidLeaf($0.docid) == leaf }
     }
 
     public func children(of parentId: String) -> [FinderItemRecord] {

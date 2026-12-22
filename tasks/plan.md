@@ -91,6 +91,14 @@ selective libraries, conflict copies, a CLI, and honest sync state.
 - [x] Task 32: quota via `/quota/user`, transfer ledger from extension (`activity.json`), local cache stats, disk free, session expiry, version
 - [x] Task 33: Settings + menu bar show quota and active transfers; 72 tests green; live screenshots verified
 
+## v4 — rename / move
+
+- [x] Task 34: probe efast rename/move: `/file/rename {docid,name,ondup:1}` for files+dirs, `/file/move` for files, `/dir/move` for dirs; `ondup:1` → 403002039 collision; docids are path-based so move changes prefix, leaf survives; descendant docids change prefix
+- [x] Task 35: `BHPanClient.rename/move` + RemoteAPI + FakeRemoteAPI
+- [x] Task 36: stable FileProvider identifiers (docid leaf `gns:<leaf>`), `FinderItemRecord.docid`, leaf-based cache reuse, legacy cache compatibility, descendant docid rewrite on folder move
+- [x] Task 37: backend `modify` handles rename/move/contents in one call; collision → `filenameCollision`; `modifyItem` returns no pending fields
+- [x] Task 38: CLI `bhpan mv` (rename/move via path resolution); live CLI round trip verified; 76 tests green
+
 ### Phase 5: Ship
 - [x] Task 13: README, AGENTS.md, intent doc, CI workflow, LICENSE, initial commits
 

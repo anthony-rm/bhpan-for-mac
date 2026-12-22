@@ -10,11 +10,11 @@ A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDri
 - **Finder location** `北航云盘` (FileProvider domain `bhpan`): `我的文档库 / 共享文档库 / 部门文档库 / 自定义文档库 → library → folders → files`.
 - **Dataless files**: everything starts cloud-only (Finder shows the cloud/download badge); opening a file downloads it, `Remove Download` frees the local copy. Size and dates come from the server.
 - **Finder actions** (right-click / toolbar): **下载到本机 / Download Now** (file or the whole folder subtree) and **移除本地副本 / Remove Download**.
-- **Uploads and edits** from Finder: create files/folders, save changes in place (overwrite upload keeping the same docid), delete files/folders. Remote changes show up when a folder is refreshed/re-opened.
+- **Uploads, edits, rename and move** from Finder: create files/folders, save changes in place (overwrite upload keeping the same docid), rename and move files/folders (item identifiers stay stable; a name collision is handed back to Finder to resolve), delete files/folders. Remote changes show up when a folder is refreshed/re-opened.
 - **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → choose libraries → enable the Finder location, with exact step-by-step instructions for the System Settings switch.
 - **Live dashboard** (updates every second, no restart): Finder-location enabled state, drive quota (used / allocated from `/quota/user`), current downloads/uploads and the last transfers, downloaded files & bytes on disk, metadata cache size, disk free space, session expiry, version.
 - **Optional local mirror** (off by default): two-way folder sync with conflict copies and baseline-safe deletions (the original engine; available in Settings and through `bhpan sync`).
-- **CLI** sharing the login: `bhpan ls`, `download`, `upload`, `mkdir`, `rm`, `sync`, `status`, `whoami`.
+- **CLI** sharing the login: `bhpan ls`, `download`, `upload`, `mkdir`, `mv`, `rm`, `sync`, `status`, `whoami`.
 - **Zero third-party dependencies** — Swift package, Foundation + Security + FileProvider + AppKit/SwiftUI. macOS 13+.
 
 ## Install
@@ -54,7 +54,7 @@ bhpan sync --root "我的文档库/安泰_73246201/some-folder" --dest ~/some-fo
 | Delete | `file/delete` / `dir/delete` on the server |
 | **下载到本机** on a folder | Enumerates the subtree (online if needed) and requests downloads for every file |
 | **移除本地副本** | Evicts downloaded content for the item(s) |
-| Rename / move | Not supported yet — Finder shows an error and keeps the old name/path |
+| Rename / move | `file/rename`; `file/move` for files, `dir/move` for folders; Finder keeps the item identity; a name clash comes back to Finder to resolve |
 | Library toggle in Settings | Signals the extension; the Finder view updates on refresh |
 
 State lives in `~/Library/Application Support/BHPan/` (`session.json` 0600, `config.json`, `metadata.json`, `activity.json` transfer ledger, `fp-debug.log`, plus `sync-state.json` for the mirror). The signed app and extension share the login; token refreshes are serialised across processes (`session.lock`) so a refresh in the extension never breaks the app or vice versa.
@@ -64,8 +64,8 @@ Mirror sync (optional, off by default) keeps the original conflict-copy behaviou
 ## Build from source
 
 ```bash
-./scripts/verify.sh            # module boundaries + swift build + swift test (74 tests)
-./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.3.2.zip
+./scripts/verify.sh            # module boundaries + swift build + swift test (76 tests)
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.4.0.zip
 ./scripts/build_app.sh --launch
 ```
 
@@ -74,9 +74,8 @@ The FileProvider extension is assembled without Xcode: a SwiftPM executable targ
 ## Limitations (honest)
 
 - **Not notarized** (ad-hoc signed): first launch needs the `xattr -dr` step; the Finder extension must be switched on once in System Settings.
-- **Rename / move** are not implemented yet (create, edit, delete are).
 - **Concurrent edit conflicts** are not detected in the extension: saving over a file uploads a new revision regardless of the base revision (the mirror mode has full conflict copies, the FileProvider path does not yet).
-- No rename/move, no search, no sharing links, no multi-account.
+- No search, no sharing links, no multi-account.
 - Only tested against BUAA's instance (`bhpan.buaa.edu.cn`). Other AnyShare 7 schools likely work by changing the server, untested.
 - Finder shows the location under **Locations**; it is a FileProvider domain, so the same `EDEADLK` terminal caveat as the official client applies to in-place terminal reads of cloud-only files (open in Finder or use `bhpan download`).
 

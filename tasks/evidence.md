@@ -268,3 +268,35 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
 - 74 tests in 3 suites pass; dist/BHPan-0.3.2.zip built.
 - Not live-verified: the disabled direction (-2011 → false) and the UI flipping without
   restart when the System Settings switch is toggled (needs the running app + user's consent).
+
+## 2026-12-23 (v0.4.0) — rename / move
+
+### API probes (live, BUAA; probes cleaned up via dir/delete)
+
+- Rename: `POST /api/efast/v1/file/rename {"docid", "name", "ondup"}` works for files AND
+  directories. `ondup: 1` → 403 `403002039 存在同类型的同名文件名。` on collision;
+  `ondup: 2` → auto-rename `name (2).ext`; omitting `ondup` also auto-renames. We send
+  `ondup: 1` and let Finder resolve collisions. Response `{name}` or empty.
+- Move files: `POST /file/move {"docid", "destparent", "ondup": 1}` → 200 `{docid: <new>}`.
+  Move folders: `POST /dir/move {"docid", "destparent", "ondup": 1}` → 200
+  `{docid: <new>, isdirexist: false}` (same collision code 403002039 with ondup=1;
+  `/file/move` on a directory fails 403002015 / 404002006). `ondup: 2` auto-renames.
+- **docids are path-based**: rename keeps the docid; a move changes the prefix
+  (`gns://lib/probe/OBJ` → `gns://lib/probe/dirB/OBJ`) while the trailing object leaf
+  stays. Descendant docids of a moved folder change prefix too (verified: nested dir and
+  its file listed under the new prefix, and rename via the new docid works). The old
+  docid returns 404002006 after the move.
+- `bhpan mv` live round trip (debug CLI, session refreshed via the coordinated store):
+  create `_bhpan_mv_probe/{dirA,dirB}` + upload file → rename file → move file into dirB
+  → move+rename dirA into dirB/dirA2 → collision attempt prints
+  `错误: 存在同类型的同名文件名。` → recursive delete cleanup. (Added
+  `APIError.errorDescription` so server messages survive the `Error` catch.)
+- Implementation: `RemoteAPI.rename/move`; `FinderItemRecord.docid` + stable identifier
+  from the docid leaf (`gns:<leaf>`), so Finder keeps the item identity across moves;
+  legacy cache entries (id = full docid, no `docid`) decode with `docid = id` and stay
+  addressable by leaf lookup; folder move rewrites cached descendant docids;
+  `modifyItem` returns no still-pending fields on success and maps 403002039 to
+  `NSFileProviderError.filenameCollision`.
+- 76 tests in 3 suites pass; `dist/BHPan-0.4.0.zip` built.
+- Not live-verified: rename/move driven from Finder (needs the running app + user's
+  consent); CLI/API path, unit logic and cache migration are verified.

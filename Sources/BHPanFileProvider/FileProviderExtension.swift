@@ -14,6 +14,7 @@ enum FPAction {
 func fpMapError(_ error: Error) -> Error {
     if let api = error as? APIError {
         if api.status == 401 { return NSFileProviderError(.notAuthenticated) }
+        if api.code == 403002039 { return NSFileProviderError(.filenameCollision) }
         if let code = api.code, [404006, 403024, 404002006, 400002015].contains(code) {
             return NSFileProviderError(.noSuchItem)
         }
@@ -161,6 +162,18 @@ actor FileProviderBackend {
 
     // MARK: Read
 
+    /// Records from the API reuse the identifier of an already-cached item with the same
+    /// docid leaf (cache files written before stable identifiers used full docids).
+    private func stabilized(_ record: FinderItemRecord) async -> FinderItemRecord {
+        let leaf = FinderIdentifiers.docidLeaf(record.docid)
+        guard let existing = await index.record(withDocidLeaf: leaf), existing.id != record.id else {
+            return record
+        }
+        var updated = record
+        updated.id = existing.id
+        return updated
+    }
+
     func libraries(in category: LibraryCategory) async throws -> [Library] {
         let api = try currentClient()
         let all = try await api.libraries(category)
@@ -186,17 +199,27 @@ actor FileProviderBackend {
         }
         if let category = FinderIdentifiers.asCategory(container) {
             let libs = try await libraries(in: category)
-            let records = libs.map(FinderItemRecord.libraryRecord)
+            var records: [FinderItemRecord] = []
+            for lib in libs { records.append(await stabilized(FinderItemRecord.libraryRecord(lib))) }
             await index.setChildren(of: container, records: records)
             await index.save()
             return records
         }
         if container == FinderIdentifiers.workingSet {
-            return try await allLibraries().map(FinderItemRecord.libraryRecord)
+            let libs = try await allLibraries()
+            var records: [FinderItemRecord] = []
+            for lib in libs { records.append(await stabilized(FinderItemRecord.libraryRecord(lib))) }
+            return records
+        }
+        guard let parent = try await record(for: container), parent.isDir else {
+            throw NSFileProviderError(.noSuchItem)
         }
         let api = try currentClient()
-        let entries = try await api.listDir(docid: container)
-        let records = entries.map { FinderItemRecord.entryRecord($0, parentId: container) }
+        let entries = try await api.listDir(docid: parent.docid)
+        var records: [FinderItemRecord] = []
+        for entry in entries {
+            records.append(await stabilized(FinderItemRecord.entryRecord(entry, parentId: container)))
+        }
         await index.setChildren(of: container, records: records)
         await index.save()
         return records
@@ -212,8 +235,9 @@ actor FileProviderBackend {
         if let cached = await index.record(identifier) { return cached }
         // A library id that was never enumerated in this cache: resolve through the library list.
         if FinderIdentifiers.isLibraryOrContent(identifier), let libs = try? await allLibraries(),
-           let match = libs.first(where: { $0.id == identifier }) {
-            let record = FinderItemRecord.libraryRecord(match)
+           let match = libs.first(where: { FinderIdentifiers.docidLeaf($0.id) == FinderIdentifiers.docidLeaf(identifier) }) {
+            var record = FinderItemRecord.libraryRecord(match)
+            record.id = identifier
             await index.set([record])
             await index.save()
             return record
@@ -230,7 +254,7 @@ actor FileProviderBackend {
             .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
         let transfer = activity.begin(kind: .download, name: record.name, size: record.size)
         do {
-            _ = try await api.download(docid: record.id, to: tmp)
+            _ = try await api.download(docid: record.docid, to: tmp)
         } catch {
             activity.end(transfer, ok: false)
             throw error
@@ -260,18 +284,23 @@ actor FileProviderBackend {
     // MARK: Write
 
     func create(parentId: String, name: String, isDir: Bool, contentType: UTType, contentsURL: URL?) async throws -> FinderItemRecord {
-        let api = try currentClient()
         guard parentId != FinderIdentifiers.root, FinderIdentifiers.asCategory(parentId) == nil else {
             // Creating directly under root/category is not allowed; Finder normally hides add there.
             throw NSFileProviderError(.cannotSynchronize)
         }
+        guard let parent = try await record(for: parentId), parent.isDir else {
+            throw NSFileProviderError(.noSuchItem)
+        }
         if let existing = await index.children(of: parentId).first(where: { $0.name == name }) {
             return existing
         }
+        let api = try currentClient()
         if isDir {
-            let docid = try await api.createDir(parent: parentId, name: name)
-            let record = FinderItemRecord(id: docid, parentId: parentId, name: name, isDir: true, size: -1,
+            let docid = try await api.createDir(parent: parent.docid, name: name)
+            var record = FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: docid), parentId: parentId,
+                                          docid: docid, name: name, isDir: true, size: -1,
                                           rev: "", modified: Date().timeIntervalSince1970, kind: .folder)
+            record = await stabilized(record)
             await index.set([record])
             await index.save()
             return record
@@ -281,59 +310,84 @@ actor FileProviderBackend {
         let transfer = activity.begin(kind: .upload, name: name, size: size)
         let uploaded: UploadedFile
         do {
-            uploaded = try await api.upload(parent: parentId, name: name, existingDocId: nil, fileURL: contentsURL, length: size)
+            uploaded = try await api.upload(parent: parent.docid, name: name, existingDocId: nil, fileURL: contentsURL, length: size)
         } catch {
             activity.end(transfer, ok: false)
             throw error
         }
         activity.end(transfer, ok: true)
-        let record = FinderItemRecord(id: uploaded.docid, parentId: parentId, name: name, isDir: false, size: uploaded.size,
+        var record = FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: uploaded.docid), parentId: parentId,
+                                      docid: uploaded.docid, name: name, isDir: false, size: uploaded.size,
                                       rev: uploaded.rev, modified: Date().timeIntervalSince1970, kind: .file)
+        record = await stabilized(record)
         await index.set([record])
         await index.save()
         return record
     }
 
     func modify(identifier: String, name: String?, parentId: String?, contentsURL: URL?) async throws -> FinderItemRecord {
-        guard var record = await index.record(identifier) else { throw NSFileProviderError(.noSuchItem) }
-        if parentId != nil, parentId != record.parentId {
-            throw NSFileProviderError(.cannotSynchronize)   // moving is not supported yet
-        }
-        if let name, name != record.name {
-            throw NSFileProviderError(.cannotSynchronize)   // renaming is not supported yet
-        }
-        guard !record.isDir else {
-            if contentsURL != nil { throw NSFileProviderError(.cannotSynchronize) }
-            return record
-        }
-        guard let contentsURL else { return record }
+        guard let existing = try await record(for: identifier) else { throw NSFileProviderError(.noSuchItem) }
+        var record = existing
+        guard record.kind == .file || record.kind == .folder else { throw NSFileProviderError(.cannotSynchronize) }
         let api = try currentClient()
-        let size = (try? FileManager.default.attributesOfItem(atPath: contentsURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-        let transfer = activity.begin(kind: .upload, name: record.name, size: size)
-        let uploaded: UploadedFile
-        do {
-            uploaded = try await api.upload(parent: record.parentId, name: record.name, existingDocId: record.id, fileURL: contentsURL, length: size)
-        } catch {
-            activity.end(transfer, ok: false)
-            throw error
+
+        let targetName = name ?? record.name
+        let targetParentId = parentId ?? record.parentId
+        if targetParentId != record.parentId {
+            guard let destination = try await self.record(for: targetParentId), destination.isDir else {
+                throw NSFileProviderError(.noSuchItem)
+            }
+            let oldDocid = record.docid
+            let newDocid = try await api.move(docid: oldDocid, destParentDocid: destination.docid, isDir: record.isDir)
+            if record.isDir {
+                let descendants = await index.descendants(of: identifier)
+                if !descendants.isEmpty {
+                    let updated = descendants.map { child -> FinderItemRecord in
+                        var next = child
+                        next.docid = FinderIdentifiers.docid(child.docid, replacingPrefix: oldDocid, with: newDocid)
+                        return next
+                    }
+                    await index.set(updated)
+                }
+            }
+            record.docid = newDocid
+            record.parentId = targetParentId
         }
-        activity.end(transfer, ok: true)
-        record.rev = uploaded.rev
-        record.size = uploaded.size
-        record.modified = Date().timeIntervalSince1970
+        if targetName != record.name {
+            try await api.rename(docid: record.docid, name: targetName, isDir: record.isDir)
+            record.name = targetName
+        }
+        if record.isDir {
+            if contentsURL != nil { throw NSFileProviderError(.cannotSynchronize) }
+        } else if let contentsURL {
+            let size = (try? FileManager.default.attributesOfItem(atPath: contentsURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+            let transfer = activity.begin(kind: .upload, name: record.name, size: size)
+            let uploaded: UploadedFile
+            do {
+                uploaded = try await api.upload(parent: record.parentId, name: record.name, existingDocId: record.docid, fileURL: contentsURL, length: size)
+            } catch {
+                activity.end(transfer, ok: false)
+                throw error
+            }
+            activity.end(transfer, ok: true)
+            record.rev = uploaded.rev
+            record.size = uploaded.size
+            record.modified = Date().timeIntervalSince1970
+        }
         await index.set([record])
         await index.save()
         return record
     }
 
     func delete(identifier: String) async throws {
-        guard let record = await index.record(identifier) else { throw NSFileProviderError(.noSuchItem) }
+        guard let existing = try await self.record(for: identifier) else { throw NSFileProviderError(.noSuchItem) }
+        let record = existing
         if record.kind == .library || record.kind == .category { throw NSFileProviderError(.cannotSynchronize) }
         let api = try currentClient()
         if record.isDir {
-            try await api.deleteDir(docid: record.id)
+            try await api.deleteDir(docid: record.docid)
         } else {
-            try await api.deleteFile(docid: record.id)
+            try await api.deleteFile(docid: record.docid)
         }
         await index.removeSubtree(identifier)
         await index.save()
@@ -516,13 +570,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         let identifier = item.itemIdentifier == .rootContainer ? FinderIdentifiers.root : item.itemIdentifier.rawValue
         let parentId = item.parentItemIdentifier == .rootContainer ? FinderIdentifiers.root : item.parentItemIdentifier.rawValue
         let name = item.filename
-        let consumes = changedFields.contains(.contents) || newContents != nil
-        let fieldsToProcess: NSFileProviderItemFields = consumes ? [.contents] : []
         Task {
             do {
                 let record = try await backend.modify(identifier: identifier, name: name, parentId: parentId, contentsURL: newContents)
                 progress.completedUnitCount = 1
-                completionHandler(BHPanItem(record: record), fieldsToProcess, false, nil)
+                completionHandler(BHPanItem(record: record), [], false, nil)
             } catch {
                 completionHandler(nil, changedFields, false, fpMapError(error))
             }

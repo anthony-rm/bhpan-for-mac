@@ -149,6 +149,29 @@ final class FakeRemoteAPI: RemoteAPI, @unchecked Sendable {
         try node.data.write(to: to)
         return Int64(node.data.count)
     }
+
+    func rename(docid: String, name: String, isDir: Bool) async throws {
+        guard var node = nodes[docid] else {
+            throw APIError(status: 404, code: 404002006, message: "not found")
+        }
+        let parent = parents[docid] ?? rootDocid
+        if children(parent).contains(where: { $0.docid != docid && $0.name == name }) {
+            throw APIError(status: 403, code: 403002039, message: "name exists")
+        }
+        node.name = name
+        nodes[docid] = node
+    }
+
+    func move(docid: String, destParentDocid: String, isDir: Bool) async throws -> String {
+        guard let node = nodes[docid], nodes[destParentDocid] != nil else {
+            throw APIError(status: 404, code: 404002006, message: "not found")
+        }
+        if children(destParentDocid).contains(where: { $0.docid != docid && $0.name == node.name }) {
+            throw APIError(status: 403, code: 403002039, message: "name exists")
+        }
+        parents[docid] = destParentDocid
+        return docid
+    }
 }
 
 func makeState(_ entries: [String: SyncEntryState] = [:], libraryId: String = "root") -> LibrarySyncState {

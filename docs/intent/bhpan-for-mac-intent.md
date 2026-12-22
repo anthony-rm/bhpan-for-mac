@@ -25,8 +25,9 @@ native Finder location with on-demand downloads, plus a CLI for scripts.
   refresh coordinated across app + extension.
 - **Finder FileProvider location** (`bhpan`, display name 北航云盘): categories →
   libraries → folders → files, enumerated on demand; dataless files with native
-  cloud/download badges; `fetchContents` downloads; create/modify(contents)/delete
-  write back to efast; metadata index cached locally.
+  cloud/download badges; `fetchContents` downloads; create/modify(contents)/rename/move/delete
+  write back to efast; metadata index cached locally with stable identifiers (docid leaf)
+  so moves keep the item identity.
 - **Finder actions** `下载到本机` (file or recursive folder) and `移除本地副本`
   via `NSFileProviderCustomAction`, names localised zh-Hans / en.
 - **Onboarding** (welcome → browser login → library choice → enable in System
@@ -35,7 +36,7 @@ native Finder location with on-demand downloads, plus a CLI for scripts.
 - **Bilingual UI** 中文 / English, system-following with manual override.
 - **Optional local mirror** (original conflict-safe sync engine) off by default;
   CLI `sync` still available.
-- CLI `bhpan login|logout|whoami|status|ls|mkdir|upload|download|rm|sync`.
+- CLI `bhpan login|logout|whoami|status|ls|mkdir|upload|download|mv|rm|sync`.
 - Ad-hoc signed app + appex built without Xcode (`_NSExtensionMain` entry,
   sandbox + app-group + temporary path exception); zip distribution; CI.
 
@@ -48,8 +49,7 @@ native Finder location with on-demand downloads, plus a CLI for scripts.
 
 ## Later candidates
 
-- Rename / move support (`file/rename`, move API) and conflict detection on
-  modify (compare `baseVersion` with current rev before overwriting).
+- Conflict detection on modify (compare `baseVersion` with current rev before overwriting).
 - Working-set change notifications so remote edits appear without reopening.
 - Thumbnails / QuickLook via `fetchThumbnails`.
 - Pinning / "keep downloaded" policy controls, decorations for library types.

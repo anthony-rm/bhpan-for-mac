@@ -15,7 +15,20 @@ struct FileProviderSupportTests {
         }
         #expect(FinderIdentifiers.asCategory("gns://abc") == nil)
         #expect(FinderIdentifiers.isLibraryOrContent("gns://abc"))
+        #expect(FinderIdentifiers.isLibraryOrContent("gns:ABC"))
         #expect(!FinderIdentifiers.isLibraryOrContent(FinderIdentifiers.category(.personal)))
+    }
+
+    @Test func stableIdentifiersSurviveMoves() {
+        let docid = "gns://libA/folderA/OBJ1"
+        #expect(FinderIdentifiers.docidLeaf(docid) == "OBJ1")
+        #expect(FinderIdentifiers.stableIdentifier(forDocid: docid) == "gns:OBJ1")
+        #expect(FinderIdentifiers.stableIdentifier(forDocid: "gns://libA/OBJ1") == "gns:OBJ1")
+        #expect(FinderIdentifiers.stableIdentifier(forDocid: "gns://libA/newParent/OBJ1") == "gns:OBJ1")
+        #expect(FinderIdentifiers.stableIdentifier(forDocid: "plain") == "plain")
+        #expect(FinderIdentifiers.docid("gns://libA/folderA/OBJ1", replacingPrefix: "gns://libA/folderA", with: "gns://libA/folderB") == "gns://libA/folderB/OBJ1")
+        #expect(FinderIdentifiers.docid("gns://libA/folderA", replacingPrefix: "gns://libA/folderA", with: "gns://libA/folderB") == "gns://libA/folderB")
+        #expect(FinderIdentifiers.docid("gns://libA/other/OBJ1", replacingPrefix: "gns://libA/folderA", with: "gns://libA/folderB") == "gns://libA/other/OBJ1")
     }
 
     @Test func childrenPruneAndSort() async throws {
@@ -58,13 +71,29 @@ struct FileProviderSupportTests {
 
     @Test func recordFromDirEntry() {
         let entry = DirEntry(docid: "gns://1/2", name: "notes.docx", isDir: false, size: 42, rev: "R1", modified: Date(timeIntervalSince1970: 1000))
-        let record = FinderItemRecord.entryRecord(entry, parentId: "gns://1")
+        let record = FinderItemRecord.entryRecord(entry, parentId: "gns:1")
         #expect(record.kind == .file)
-        #expect(record.parentId == "gns://1")
+        #expect(record.parentId == "gns:1")
+        #expect(record.id == "gns:2")
+        #expect(record.docid == "gns://1/2")
         #expect(record.size == 42)
         #expect(record.modified == 1000)
         let dirEntry = DirEntry(docid: "gns://1/3", name: "folder", isDir: true, size: -1, rev: "", modified: .distantPast)
-        #expect(FinderItemRecord.entryRecord(dirEntry, parentId: "gns://1").kind == .folder)
+        #expect(FinderItemRecord.entryRecord(dirEntry, parentId: "gns:1").kind == .folder)
+        let library = FinderItemRecord.libraryRecord(Library(id: "gns://LIB1", name: "安泰", category: .personal))
+        #expect(library.id == "gns:LIB1")
+        #expect(library.docid == "gns://LIB1")
+    }
+
+    @Test func legacyCacheWithoutDocidDecodes() async throws {
+        let url = tempURL("meta-legacy.json")
+        let legacy = #"{"version":1,"items":{"gns://lib/folder/OBJ1":{"id":"gns://lib/folder/OBJ1","parentId":"gns:folder","name":"a.txt","isDir":false,"size":3,"rev":"r1","modified":100,"kind":"file"}}}"#
+        try Data(legacy.utf8).write(to: url)
+        let index = MetadataIndex(fileURL: url)
+        let record = await index.record("gns://lib/folder/OBJ1")
+        #expect(record?.docid == "gns://lib/folder/OBJ1")
+        #expect(record?.name == "a.txt")
+        #expect(await index.record(withDocidLeaf: "OBJ1")?.id == "gns://lib/folder/OBJ1")
     }
 
     @Test func configDecodesOlderFilesWithoutNewFields() throws {

@@ -7,6 +7,8 @@ public protocol RemoteAPI: Sendable {
     func deleteDir(docid: String) async throws
     func upload(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64) async throws -> UploadedFile
     func download(docid: String, to: URL) async throws -> Int64
+    func rename(docid: String, name: String, isDir: Bool) async throws
+    func move(docid: String, destParentDocid: String, isDir: Bool) async throws -> String
 }
 
 public struct APIError: Error, LocalizedError, Equatable, Sendable {
@@ -21,6 +23,7 @@ public struct APIError: Error, LocalizedError, Equatable, Sendable {
     }
 
     public var localizedDescription: String { message }
+    public var errorDescription: String? { message }
 }
 
 /// efast API client (the API behind bhpan.buaa.edu.cn).
@@ -116,6 +119,23 @@ public actor BHPanClient: RemoteAPI {
 
     public func deleteDir(docid: String) async throws {
         _ = try await send("POST", "/dir/delete", body: ["docid": docid])
+    }
+
+    /// Renames a file or folder (`ondup: 1` refuses a name collision with 403002039).
+    public func rename(docid: String, name: String, isDir: Bool) async throws {
+        _ = try await send("POST", "/file/rename", body: ["docid": docid, "name": name, "ondup": 1])
+    }
+
+    /// Moves a file or folder under `destParentDocid`. Returns the new docid: efast
+    /// docids are path-based, so the prefix changes while the trailing object id stays.
+    public func move(docid: String, destParentDocid: String, isDir: Bool) async throws -> String {
+        let data = try await send("POST", isDir ? "/dir/move" : "/file/move",
+                                  body: ["docid": docid, "destparent": destParentDocid, "ondup": 1])
+        struct Response: Decodable { let docid: String? }
+        if let moved = (try? JSONDecoder().decode(Response.self, from: data))?.docid, !moved.isEmpty {
+            return moved
+        }
+        return FinderIdentifiers.docid(docid, replacingPrefix: docid, with: destParentDocid + "/" + FinderIdentifiers.docidLeaf(docid))
     }
 
     // MARK: - Transfer

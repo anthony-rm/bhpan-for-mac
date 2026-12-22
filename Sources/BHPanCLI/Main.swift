@@ -40,6 +40,7 @@ enum Cli {
         case "mkdir": try await mkdir(rest)
         case "upload": try await upload(rest)
         case "download": try await download(rest)
+        case "mv": try await mv(rest)
         case "rm": try await rm(rest)
         case "sync": try await sync(rest)
         case "help", "--help", "-h": printUsage()
@@ -250,6 +251,54 @@ enum Cli {
         print("已下载 \(destination.path) (\(length) B)")
     }
 
+    static func mv(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard parsed.positionals.count == 2 else { throw CliError(message: "用法: bhpan mv <远端源> <远端目标>") }
+        let source = parsed.positionals[0]
+        let destination = parsed.positionals[1]
+        let (session, _, store) = try requireSession()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        let resolver = RemotePathResolver(libraries: libraries, api: client)
+        let resolved = try await resolver.resolve(source)
+        guard resolved.docid != resolved.library.id else { throw CliError(message: "不能移动文档库") }
+        let sourceName = String(source.split(separator: "/").last ?? "")
+        let leaf = FinderIdentifiers.docidLeaf(resolved.docid)
+        let suffix = "/" + leaf
+        let sourceParentDocid = resolved.docid.hasSuffix(suffix) ? String(resolved.docid.dropLast(suffix.count)) : resolved.library.id
+
+        var destParentDocid: String
+        var newName: String
+        if let target = try? await resolver.resolve(destination), target.isDir {
+            destParentDocid = target.docid
+            newName = sourceName
+        } else {
+            let components = destination.split(separator: "/")
+            guard let name = components.last else { throw CliError(message: "缺少目标名称") }
+            let parentPath = components.dropLast().joined(separator: "/")
+            if parentPath.isEmpty {
+                guard let personal = libraries.first(where: { $0.category == .personal }) else {
+                    throw CliError(message: "未找到个人文档库")
+                }
+                destParentDocid = personal.id
+            } else {
+                let parent = try await resolver.resolve(parentPath)
+                guard parent.isDir else { throw CliError(message: "目标父路径不是目录") }
+                destParentDocid = parent.docid
+            }
+            newName = String(name)
+        }
+
+        var docid = resolved.docid
+        if destParentDocid != sourceParentDocid {
+            docid = try await client.move(docid: docid, destParentDocid: destParentDocid, isDir: resolved.isDir)
+        }
+        if newName != sourceName {
+            try await client.rename(docid: docid, name: newName, isDir: resolved.isDir)
+        }
+        print("已移动 \(source) → \(destination)")
+    }
+
     static func rm(_ args: [String]) async throws {
         let parsed = parse(args)
         guard let remote = parsed.positionals.first else { throw CliError(message: "用法: bhpan rm <远端路径>") }
@@ -359,6 +408,7 @@ enum Cli {
           mkdir <父目录> <名称>  新建目录
           upload <本地文件> <远端目录>
           download <远端文件> [本地路径]
+          mv <远端源> <远端目标> 移动或重命名文件/目录
           rm <远端路径>
           sync [--root <远端目录> --dest <本地目录>] [--watch] [--json]
                                 同步已启用的文档库；或同步指定目录到本地
