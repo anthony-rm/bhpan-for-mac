@@ -8,7 +8,7 @@ struct CliError: Error, LocalizedError {
 }
 
 enum Cli {
-    static let valueOptions: Set<String> = ["--root", "--dest", "--account", "--password", "--server", "--interval"]
+    static let valueOptions: Set<String> = ["--root", "--dest", "--account", "--password", "--server", "--interval", "--expires", "--title", "--rows", "--save", "--lang"]
 
     @main
     struct Entry {
@@ -42,6 +42,13 @@ enum Cli {
         case "download": try await download(rest)
         case "mv": try await mv(rest)
         case "link": try await link(rest)
+        case "share": try await share(rest)
+        case "search": try await search(rest)
+        case "url": try await url(rest)
+        case "revisions", "history": try await revisions(rest)
+        case "restore": try await restore(rest)
+        case "fav", "favorite": try await favorite(rest)
+        case "pins": try await pins(rest)
         case "rm": try await rm(rest)
         case "sync": try await sync(rest)
         case "help", "--help", "-h": printUsage()
@@ -208,18 +215,31 @@ enum Cli {
 
     static func upload(_ args: [String]) async throws {
         let parsed = parse(args)
-        guard parsed.positionals.count == 2 else { throw CliError(message: "用法: bhpan upload <本地文件> <远端目录>") }
+        guard parsed.positionals.count == 2 else { throw CliError(message: "用法: bhpan upload <本地文件或目录> <远端目录>") }
         let (session, _, store) = try requireSession()
         let client = BHPanClient(session: session, store: store)
         let libraries = try await client.allLibraries()
         let resolver = RemotePathResolver(libraries: libraries, api: client)
         let localURL = URL(fileURLWithPath: (parsed.positionals[0] as NSString).expandingTildeInPath)
-        let attributes = try FileManager.default.attributesOfItem(atPath: localURL.path)
-        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: localURL.path, isDirectory: &isDir) else {
+            throw CliError(message: "本地路径不存在: \(localURL.path)")
+        }
         let parent = try await resolver.resolve(parsed.positionals[1])
         guard parent.isDir else { throw CliError(message: "远端目标不是目录") }
+        if isDir.boolValue {
+            let rootDocid = try await uploadDirectory(localURL, parentDocid: parent.docid, client: client)
+            print("已上传目录 \(localURL.lastPathComponent) → \(rootDocid)")
+            return
+        }
+        let attributes = try FileManager.default.attributesOfItem(atPath: localURL.path)
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
         let uploaded = try await client.upload(parent: parent.docid, name: localURL.lastPathComponent, existingDocId: nil, fileURL: localURL, length: size)
         print("已上传 \(uploaded.name) (\(uploaded.size) B) \(uploaded.docid)")
+    }
+
+    static func uploadDirectory(_ localDir: URL, parentDocid: String, client: BHPanClient) async throws -> String {
+        try await client.uploadDirectory(at: localDir, parentDocid: parentDocid)
     }
 
     static func download(_ args: [String]) async throws {
@@ -303,7 +323,7 @@ enum Cli {
     static func link(_ args: [String]) async throws {
         let parsed = parse(args)
         guard let raw = parsed.positionals.first else {
-            throw CliError(message: "用法: bhpan link <分享链接> [--password *** [--json]")
+            throw CliError(message: "用法: bhpan link <分享链接> [--password <提取码>] [--json] [--save <远端目录>]")
         }
         guard let linkID = ShareLinkClient.linkID(from: raw) else { throw CliError(message: "链接格式不正确") }
         var server = AuthFlow.defaultServer
@@ -315,6 +335,22 @@ enum Cli {
         let info = try await client.info(linkID: linkID)
         let link = ShareLink(id: linkID, url: server + "/link/" + linkID, title: info.title ?? linkID,
                              password: (password?.isEmpty ?? true) ? nil : password)
+        if let savePath = parsed.options["--save"] {
+            let (session, _, store) = try requireSession()
+            let api = BHPanClient(session: session, store: store)
+            let libraries = try await api.allLibraries()
+            let resolver = RemotePathResolver(libraries: libraries, api: api)
+            let dest = try await resolver.resolve(savePath)
+            guard dest.isDir else { throw CliError(message: "远端目标不是目录") }
+            let created = try await ShareLinkImporter.importLink(link, linkClient: client, api: api, intoParent: dest.docid,
+                                                                 name: info.title ?? linkID) { done, total, current in
+                if total > 0, !current.isEmpty {
+                    print("  [\(done)/\(total)] \(current)")
+                }
+            }
+            print("已保存到 \(savePath)  \(created)")
+            return
+        }
         var entries = try await client.entries(for: link)
         if entries.count == 1, entries[0].isDir {
             entries = try await client.listDir(link, docid: entries[0].docid)
@@ -352,6 +388,208 @@ enum Cli {
             let size = entry.isDir ? "-" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
             print("\(entry.isDir ? "d" : "-")  \(size)\t\(entry.name)")
         }
+    }
+
+    static func share(_ args: [String]) async throws {
+        let parsed = parse(args)
+        let store = OwnedLinkStore()
+        if parsed.positionals.first == "rm" {
+            guard parsed.positionals.count >= 2 else { throw CliError(message: "用法: bhpan share rm <链接 ID 或 URL>") }
+            guard let linkID = ShareLinkClient.linkID(from: parsed.positionals[1]) else { throw CliError(message: "链接格式不正确") }
+            let (session, _, sessionStore) = try requireSession()
+            let client = BHPanClient(session: session, store: sessionStore)
+            try await client.revokeShareLink(id: linkID)
+            _ = try? store.remove(id: linkID)
+            print("已取消分享 \(linkID)")
+            return
+        }
+        if parsed.positionals.first == "ls" {
+            guard parsed.positionals.count >= 2 else { throw CliError(message: "用法: bhpan share ls <远端路径>") }
+            let (client, _, resolver) = try await ambientClient()
+            let resolved = try await resolver.resolve(parsed.positionals[1])
+            let links = try await client.itemShareLinks(docid: resolved.docid, isDir: resolved.isDir)
+            if links.isEmpty {
+                print("该路径没有匿名分享链接")
+                return
+            }
+            for link in links {
+                print("\(link.id)\t\(link.title)\t\(link.url)")
+            }
+            return
+        }
+        if parsed.positionals.isEmpty {
+            let links = store.load()
+            if links.isEmpty { print("尚未创建分享链接"); return }
+            for link in links {
+                let state: String
+                if link.isExpired() {
+                    state = "已过期"
+                } else if let expires = link.expiresDate {
+                    state = "到期 " + ISO8601DateFormatter().string(from: expires)
+                } else {
+                    state = "永久"
+                }
+                print("\(link.id)\t\(state)\t\(link.title)\t\(link.url)")
+            }
+            return
+        }
+        let (client, _, resolver) = try await ambientClient()
+        let path = parsed.positionals[0]
+        let resolved = try await resolver.resolve(path)
+        guard resolved.docid != resolved.library.id else { throw CliError(message: "不能分享整个文档库") }
+        let title = parsed.options["--title"] ?? String(path.split(separator: "/").last ?? "")
+        var expiresAt: Date?
+        if let raw = parsed.options["--expires"] {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = .current
+            formatter.dateFormat = "yyyy-MM-dd"
+            guard let day = formatter.date(from: raw) else { throw CliError(message: "--expires 需要 YYYY-MM-DD 格式") }
+            expiresAt = day.addingTimeInterval(86399)
+        }
+        let password = parsed.options["--password"]
+        let link = try await client.createShareLink(docid: resolved.docid, isDir: resolved.isDir, title: title,
+                                                     expiresAt: expiresAt, password: (password?.isEmpty ?? true) ? nil : password)
+        _ = try? store.add(link)
+        print("已创建分享链接: \(link.url)")
+        if link.password != nil { print("提取码: 已设置") }
+    }
+
+    static func search(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard let keyword = parsed.positionals.first else { throw CliError(message: "用法: bhpan search <关键词> [--rows N] [--json]") }
+        let (client, _, _) = try await ambientClient()
+        let rows = Int(parsed.options["--rows"] ?? "") ?? 25
+        let results = try await client.search(keyword, rows: rows)
+        if parsed.flags.contains("--json") {
+            let payload = results.map { item -> [String: Any] in
+                ["name": item.name, "docid": item.docid, "isDir": item.isDir, "size": item.size,
+                 "modified": ISO8601DateFormatter().string(from: item.modified), "parentPath": item.parentPath ?? "",
+                 "webURL": WebURL.item(docid: item.docid, isDir: item.isDir)?.absoluteString ?? ""]
+            }
+            print(String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+            return
+        }
+        for item in results {
+            let size = item.isDir ? "-" : ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file)
+            print("\(item.isDir ? "d" : "-")  \(size)\t\(item.name)")
+        }
+        if results.isEmpty { print("未找到匹配项") }
+    }
+
+    static func url(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard let path = parsed.positionals.first else { throw CliError(message: "用法: bhpan url <远端路径> [--open]") }
+        let (_, _, resolver) = try await ambientClient()
+        let resolved = try await resolver.resolve(path)
+        let server = SessionStore().load()?.server ?? AuthFlow.defaultServer
+        let language = parsed.options["--lang"] ?? "zh-cn"
+        guard let target = WebURL.item(docid: resolved.docid, isDir: resolved.isDir, server: server, language: language) else {
+            throw CliError(message: "无法生成网页链接")
+        }
+        print(target.absoluteString)
+        if parsed.flags.contains("--open") {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            process.arguments = [target.absoluteString]
+            try? process.run()
+        }
+    }
+
+    static func revisions(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard let path = parsed.positionals.first else { throw CliError(message: "用法: bhpan revisions <远端文件>") }
+        let (client, _, resolver) = try await ambientClient()
+        let resolved = try await resolver.resolve(path)
+        guard !resolved.isDir else { throw CliError(message: "目录没有版本历史") }
+        let revisions = try await client.revisions(docid: resolved.docid)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        for (index, item) in revisions.enumerated() {
+            let size = ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file)
+            print("#\(index + 1)  \(formatter.string(from: item.modified))  \(size)  \(item.rev)  \(item.editor ?? "")")
+        }
+        if revisions.isEmpty { print("没有历史版本") }
+    }
+
+    static func restore(_ args: [String]) async throws {
+        let parsed = parse(args)
+        guard parsed.positionals.count >= 2 else { throw CliError(message: "用法: bhpan restore <远端文件> <版本号|rev>") }
+        let (client, _, resolver) = try await ambientClient()
+        let resolved = try await resolver.resolve(parsed.positionals[0])
+        guard !resolved.isDir else { throw CliError(message: "目录没有版本历史") }
+        let selector = parsed.positionals[1].replacingOccurrences(of: "#", with: "")
+        let targetRev: String
+        if let index = Int(selector), index >= 1 {
+            let revisions = try await client.revisions(docid: resolved.docid)
+            guard index <= revisions.count else { throw CliError(message: "版本号超出范围（共 \(revisions.count) 个版本）") }
+            targetRev = revisions[index - 1].rev
+        } else {
+            targetRev = parsed.positionals[1]
+        }
+        let restored = try await client.restoreRevision(docid: resolved.docid, rev: targetRev)
+        print("已恢复到版本 \(targetRev)，新版本 rev: \(restored.rev)")
+    }
+
+    static func favorite(_ args: [String]) async throws {
+        let parsed = parse(args)
+        let store = FavoriteStore()
+        let action = parsed.positionals.first ?? "ls"
+        switch action {
+        case "add":
+            guard parsed.positionals.count >= 2 else { throw CliError(message: "用法: bhpan fav add <远端路径>") }
+            let (_, _, resolver) = try await ambientClient()
+            let resolved = try await resolver.resolve(parsed.positionals[1])
+            let name = String(parsed.positionals[1].split(separator: "/").last ?? "")
+            let item = FavoriteItem(id: FinderIdentifiers.stableIdentifier(forDocid: resolved.docid), name: name,
+                                    docid: resolved.docid, isDir: resolved.isDir)
+            let items = try store.add(item)
+            print("已收藏 \(name)（共 \(items.count) 个）")
+        case "rm", "remove":
+            guard parsed.positionals.count >= 2 else { throw CliError(message: "用法: bhpan fav rm <序号|ID>") }
+            var items = store.load()
+            if let index = Int(parsed.positionals[1]), index >= 1, index <= items.count {
+                items.remove(at: index - 1)
+            } else {
+                items.removeAll { $0.id == parsed.positionals[1] || $0.name == parsed.positionals[1] }
+            }
+            try store.save(items)
+            print("已移除，剩余 \(items.count) 个收藏")
+        default:
+            let items = store.load()
+            if items.isEmpty { print("暂无收藏"); return }
+            for (index, item) in items.enumerated() {
+                print("\(index + 1)\t\(item.isDir ? "d" : "-")\t\(item.name)\t\(item.id)")
+            }
+        }
+    }
+
+    static func pins(_ args: [String]) async throws {
+        let parsed = parse(args)
+        let store = PinStore()
+        if parsed.positionals.first == "rm", parsed.positionals.count >= 2 {
+            var pins = store.load()
+            if let index = Int(parsed.positionals[1]), index >= 1, index <= pins.count {
+                pins.remove(at: index - 1)
+            } else {
+                pins.removeAll { $0.id == parsed.positionals[1] || $0.name == parsed.positionals[1] }
+            }
+            try store.save(pins)
+            print("已取消离线标记，剩余 \(pins.count) 个")
+            return
+        }
+        let items = store.load()
+        if items.isEmpty { print("暂无离线标记（在 Finder 中右键「保持离线」）"); return }
+        for (index, item) in items.enumerated() {
+            print("\(index + 1)\t\(item.isDir ? "d" : "-")\t\(item.name)\t\(item.id)")
+        }
+    }
+
+    static func ambientClient() async throws -> (BHPanClient, [Library], RemotePathResolver) {
+        let (session, _, store) = try requireSession()
+        let client = BHPanClient(session: session, store: store)
+        let libraries = try await client.allLibraries()
+        return (client, libraries, RemotePathResolver(libraries: libraries, api: client))
     }
 
     static func rm(_ args: [String]) async throws {
@@ -461,11 +699,22 @@ enum Cli {
           status                显示配置与同步状态
           ls [路径] [--json]    列出文档库或目录
           mkdir <父目录> <名称>  新建目录
-          upload <本地文件> <远端目录>
+          upload <本地文件或目录> <远端目录>
+                                上传文件或整个目录（>8 MB 自动分片上传）
           download <远端文件> [本地路径]
           mv <远端源> <远端目标> 移动或重命名文件/目录
-          link <分享链接> [--password 提取码] [--json]
-                                查看分享链接内容；`link <链接> <文件名> <本地路径>` 下载单个文件
+          link <分享链接> [--password <提取码>] [--json] [--save <远端目录>]
+                                查看分享链接内容；`link <链接> <文件名> <本地路径>` 下载单个文件；
+                                `--save` 将链接内容保存到自己的网盘
+          share [ls <路径> | rm <ID或URL> | <远端路径> [--expires YYYY-MM-DD] [--password <提取码>] [--title 名称]]
+                                创建/查看/取消自己的分享链接；不带参数列出本地记录的链接
+          search <关键词> [--rows N] [--json]
+          url <远端路径> [--open]  打印/打开对应网页地址
+          revisions <远端文件>     列出历史版本
+          restore <远端文件> <版本号|rev>
+                                恢复历史版本
+          fav [add <路径> | rm <序号|ID>]   收藏/快捷位置
+          pins [rm <序号|ID>]      查看/移除离线标记
           rm <远端路径>
           sync [--root <远端目录> --dest <本地目录>] [--watch] [--json]
                                 同步已启用的文档库；或同步指定目录到本地

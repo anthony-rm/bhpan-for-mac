@@ -138,9 +138,137 @@ public actor BHPanClient: RemoteAPI {
         return FinderIdentifiers.docid(docid, replacingPrefix: docid, with: destParentDocid + "/" + FinderIdentifiers.docidLeaf(docid))
     }
 
+    // MARK: - Search
+
+    public func search(_ keyword: String, rows: Int = 25, start: Int = 0) async throws -> [SearchResult] {
+        let body: [String: Any] = [
+            "quick_search": true,
+            "dimension": ["basename"],
+            "keyword": keyword,
+            "rows": rows,
+            "start": start,
+            "type": "doc",
+        ]
+        let data = try await sendRoot("POST", "/ecosearch/v1/file-search", body: body)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let files = object["files"] as? [[String: Any]] else { return [] }
+        func int64(_ value: Any?) -> Int64? {
+            if let number = value as? NSNumber { return number.int64Value }
+            if let text = value as? String { return Int64(text) }
+            return nil
+        }
+        func string(_ value: Any?) -> String? {
+            if let text = value as? String { return text }
+            if let list = value as? [String] { return list.first }
+            return nil
+        }
+        return files.compactMap { raw in
+            guard let docid = raw["doc_id"] as? String, !docid.isEmpty else { return nil }
+            let name = (raw["basename"] as? String) ?? string(raw["title"]) ?? ""
+            let size = int64(raw["size"]) ?? 0
+            let docType = string(raw["doc_type"]) ?? ""
+            let isDir = size < 0 || docType == "folder"
+            return SearchResult(docid: docid, name: name, isDir: isDir, size: size,
+                                modified: .bhDate(micros: int64(raw["modified_at"])),
+                                parentPath: raw["parent_path"] as? String)
+        }
+    }
+
+    // MARK: - Revisions
+
+    public func revisions(docid: String) async throws -> [FileRevision] {
+        let data = try await send("POST", "/file/revisions", body: ["docid": docid])
+        struct Raw: Decodable {
+            let rev: String
+            let name: String?
+            let size: Int64?
+            let modified: Int64?
+            let editor: String?
+        }
+        let raw = try JSONDecoder().decode([Raw].self, from: data)
+        return raw.map {
+            FileRevision(rev: $0.rev, name: $0.name ?? "", size: $0.size ?? 0,
+                         modified: .bhDate(micros: $0.modified), editor: $0.editor)
+        }
+    }
+
+    public func restoreRevision(docid: String, rev: String) async throws -> FileRevision {
+        let data = try await send("POST", "/file/restorerevision", body: ["docid": docid, "rev": rev])
+        struct Raw: Decodable {
+            let rev: String?
+            let name: String?
+            let size: Int64?
+            let modified: Int64?
+            let editor: String?
+        }
+        let raw = try JSONDecoder().decode(Raw.self, from: data)
+        return FileRevision(rev: raw.rev ?? rev, name: raw.name ?? "", size: raw.size ?? 0,
+                            modified: .bhDate(micros: raw.modified), editor: raw.editor)
+    }
+
+    // MARK: - Own share links
+
+    public func itemShareLinks(docid: String, isDir: Bool) async throws -> [OwnedShareLink] {
+        let type = isDir ? "folder" : "file"
+        let path = "/shared-link/v1/document/\(type)/\(Self.percentEncode(docid))?type=anonymous"
+        let data = try await sendRoot("GET", path)
+        struct Raw: Decodable {
+            let id: String
+            let title: String?
+            let created_at: String?
+            let expires_at: String?
+            let password: String?
+        }
+        let raw = try JSONDecoder().decode([Raw].self, from: data)
+        return raw.map {
+            OwnedShareLink(id: $0.id, title: $0.title ?? "",
+                           url: OwnedShareLink.normalizedURL(id: $0.id, server: session.server),
+                           docid: docid, isDir: isDir, expiresAt: $0.expires_at,
+                           password: ($0.password?.isEmpty ?? true) ? nil : $0.password,
+                           createdAt: ShareLinkParsing.date($0.created_at)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970)
+        }
+    }
+
+    public func createShareLink(docid: String, isDir: Bool, title: String, expiresAt: Date?, password: String?) async throws -> OwnedShareLink {
+        let never = "1970-01-01T08:00:00+08:00"
+        var expires = never
+        if let expiresAt {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "UTC")
+            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            expires = formatter.string(from: expiresAt)
+        }
+        let body: [String: Any] = [
+            "item": ["id": docid, "type": isDir ? "folder" : "file", "allow": ["display", "preview", "download"]],
+            "title": title,
+            "expires_at": expires,
+            "password": password ?? "",
+            "verify_mobile": false,
+            "limited_times": -1,
+        ]
+        let data = try await sendRoot("POST", "/shared-link/v1/document/anonymous", body: body)
+        struct Response: Decodable { let id: String }
+        let id = try JSONDecoder().decode(Response.self, from: data).id
+        return OwnedShareLink(id: id, title: title, url: OwnedShareLink.normalizedURL(id: id, server: session.server),
+                              docid: docid, isDir: isDir, expiresAt: expires, password: password)
+    }
+
+    public func revokeShareLink(id: String) async throws {
+        _ = try await sendRoot("DELETE", "/shared-link/v1/document/anonymous/\(Self.percentEncode(id))")
+    }
+
+    static func percentEncode(_ value: String) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
     // MARK: - Transfer
 
     public func upload(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64) async throws -> UploadedFile {
+        if length > 8 * 1024 * 1024 {
+            return try await uploadChunked(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL, length: length)
+        }
         var beginBody: [String: Any] = [
             "docid": existingDocId ?? parent,
             "length": length,
@@ -171,6 +299,108 @@ public actor BHPanClient: RemoteAPI {
         }
         _ = try await send("POST", "/file/osendupload", body: ["docid": begin.docid, "rev": begin.rev])
         return UploadedFile(docid: begin.docid, rev: begin.rev, size: length, name: name)
+    }
+
+    /// Multipart upload (4 MB parts): init -> osuploadpart (signed PUT URLs) -> upload parts ->
+    /// oscompleteupload (multipart/mixed XML + finalize authrequest) -> osendupload.
+    private func uploadChunked(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64) async throws -> UploadedFile {
+        var initBody: [String: Any] = ["length": length]
+        if let existingDocId {
+            initBody["docid"] = existingDocId
+        } else {
+            initBody["docid"] = parent
+            initBody["name"] = name
+            initBody["ondup"] = 2
+        }
+        let initData = try await send("POST", "/file/osinitmultiupload", body: initBody)
+        struct InitResponse: Decodable {
+            let uploadid: String
+            let docid: String
+            let rev: String
+        }
+        let initResponse = try JSONDecoder().decode(InitResponse.self, from: initData)
+        let chunkSize = 4 * 1024 * 1024
+        let partCount = max(1, Int((length + Int64(chunkSize) - 1) / Int64(chunkSize)))
+        let partsData = try await send("POST", "/file/osuploadpart",
+                                       body: ["docid": initResponse.docid, "rev": initResponse.rev,
+                                              "uploadid": initResponse.uploadid, "parts": "1-\(partCount)"])
+        struct PartsResponse: Decodable { let authrequests: [String: [String]] }
+        let authrequests = try JSONDecoder().decode(PartsResponse.self, from: partsData).authrequests
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var partinfo: [String: [Any]] = [:]
+        for index in 1...partCount {
+            guard let entry = authrequests[String(index)], entry.count >= 2, let url = URL(string: entry[1]) else {
+                throw APIError(status: 0, code: nil, message: "分片上传地址无效")
+            }
+            let chunk = try handle.read(upToCount: chunkSize) ?? Data()
+            var request = URLRequest(url: url)
+            request.httpMethod = entry[0]
+            for line in entry.dropFirst(2) {
+                if let range = line.range(of: ": ") {
+                    let header = String(line[..<range.lowerBound])
+                    if header.lowercased() == "x-as-userid" { continue }
+                    request.setValue(String(line[range.upperBound...]), forHTTPHeaderField: header)
+                }
+            }
+            var etag: String?
+            var lastError: Error?
+            for _ in 0..<3 {
+                do {
+                    let (_, response) = try await http.upload(for: request, from: chunk)
+                    guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
+                        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                        throw APIError(status: status, code: nil, message: "上传分片失败 (HTTP \(status))")
+                    }
+                    etag = httpResponse.value(forHTTPHeaderField: "Etag") ?? ""
+                    if etag?.isEmpty ?? true {
+                        throw APIError(status: 0, code: nil, message: "分片响应缺少 ETag")
+                    }
+                    lastError = nil
+                    break
+                } catch {
+                    lastError = error
+                }
+            }
+            if let lastError { throw lastError }
+            partinfo["\(index)"] = [etag ?? "", chunk.count]
+        }
+        let completeData = try await sendRawBody("POST", "/file/oscompleteupload",
+                                                 body: ["partinfo": partinfo, "docid": initResponse.docid,
+                                                        "rev": initResponse.rev, "uploadid": initResponse.uploadid])
+        guard let multipart = String(data: completeData, encoding: .utf8) else {
+            throw APIError(status: 0, code: nil, message: "上传完成响应无效")
+        }
+        let xmlStart = multipart.range(of: "<CompleteMultipartUpload>")
+        let xmlEnd = multipart.range(of: "</CompleteMultipartUpload>")
+        let jsonMatch = multipart.range(of: #"\{\s*"authrequest"\s*:\s*\[.*?\]\s*\}"#, options: .regularExpression)
+        guard let xmlStart, let xmlEnd, let jsonMatch else {
+            throw APIError(status: 0, code: nil, message: "上传完成响应解析失败")
+        }
+        let xml = String(multipart[xmlStart.lowerBound..<xmlEnd.upperBound])
+        guard let jsonData = String(multipart[jsonMatch]).data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+              let authrequest = object["authrequest"] as? [String], authrequest.count >= 2,
+              let finalizeURL = URL(string: authrequest[1]) else {
+            throw APIError(status: 0, code: nil, message: "上传完成地址无效")
+        }
+        var finalize = URLRequest(url: finalizeURL)
+        finalize.httpMethod = authrequest[0]
+        for line in authrequest.dropFirst(2) {
+            if let range = line.range(of: ": ") {
+                let header = String(line[..<range.lowerBound])
+                if header.lowercased() == "x-as-userid" { continue }
+                finalize.setValue(String(line[range.upperBound...]), forHTTPHeaderField: header)
+            }
+        }
+        finalize.httpBody = Data(xml.utf8)
+        let (finalizeData, finalizeResponse) = try await http.data(for: finalize)
+        guard let finalizeHTTP = finalizeResponse as? HTTPURLResponse, (200..<300).contains(finalizeHTTP.statusCode) else {
+            let status = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
+            throw APIError(status: status, code: nil, message: "完成上传失败: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))")
+        }
+        _ = try await send("POST", "/file/osendupload", body: ["docid": initResponse.docid, "rev": initResponse.rev])
+        return UploadedFile(docid: initResponse.docid, rev: initResponse.rev, size: length, name: name)
     }
 
     public func download(docid: String, to destination: URL) async throws -> Int64 {
@@ -225,8 +455,22 @@ public actor BHPanClient: RemoteAPI {
     }
 
     private func send(_ method: String, _ path: String, body: [String: Any]? = nil, retried: Bool = false) async throws -> Data {
+        try await requestData(apiBase: base, method, path, body: body, retried: retried)
+    }
+
+    /// Root API (`<server>/api/...`) for services outside efast (ecosearch, shared-link).
+    private func sendRoot(_ method: String, _ path: String, body: [String: Any]? = nil, retried: Bool = false) async throws -> Data {
+        try await requestData(apiBase: session.server + "/api", method, path, body: body, retried: retried)
+    }
+
+    private func sendRawBody(_ method: String, _ path: String, body: [String: Any]? = nil, retried: Bool = false) async throws -> Data {
+        try await requestData(apiBase: base, method, path, body: body, acceptsJSON: false, retried: retried)
+    }
+
+    private func requestData(apiBase: String, _ method: String, _ path: String, body: [String: Any]? = nil,
+                             acceptsJSON: Bool = true, retried: Bool = false) async throws -> Data {
         let token = try await validToken()
-        guard let url = URL(string: base + path) else {
+        guard let url = URL(string: apiBase + path) else {
             throw APIError(status: 0, code: nil, message: "无效 URL")
         }
         var request = URLRequest(url: url)
@@ -242,7 +486,7 @@ public actor BHPanClient: RemoteAPI {
         }
         if httpResponse.statusCode == 401 && !retried {
             try await refresh()
-            return try await send(method, path, body: body, retried: true)
+            return try await requestData(apiBase: apiBase, method, path, body: body, acceptsJSON: acceptsJSON, retried: true)
         }
         guard (200..<300).contains(httpResponse.statusCode) else {
             let parsed = Self.parseError(data)

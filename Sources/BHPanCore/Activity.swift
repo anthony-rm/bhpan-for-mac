@@ -31,9 +31,11 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
     public var startedAt: Double
     public var endedAt: Double?
     public var ok: Bool?
+    public var itemIdentifier: String?
 
     public init(id: String = UUID().uuidString, kind: TransferKind, name: String, size: Int64,
-                startedAt: Double = Date().timeIntervalSince1970, endedAt: Double? = nil, ok: Bool? = nil) {
+                startedAt: Double = Date().timeIntervalSince1970, endedAt: Double? = nil, ok: Bool? = nil,
+                itemIdentifier: String? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
@@ -41,6 +43,7 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.ok = ok
+        self.itemIdentifier = itemIdentifier
     }
 
     public var startedDate: Date { Date(timeIntervalSince1970: startedAt) }
@@ -70,8 +73,8 @@ public final class ActivityStore: @unchecked Sendable {
         self.paths = paths
     }
 
-    public func begin(kind: TransferKind, name: String, size: Int64) -> String {
-        let record = TransferRecord(kind: kind, name: name, size: max(size, 0))
+    public func begin(kind: TransferKind, name: String, size: Int64, identifier: String? = nil) -> String {
+        let record = TransferRecord(kind: kind, name: name, size: max(size, 0), itemIdentifier: identifier)
         mutate { state in
             state.active.append(record)
         }

@@ -1,16 +1,19 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 import BHPanCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
     let model = AppModel()
     private var statusItem: NSStatusItem!
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
+    private var searchWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.makeMainMenu()
+        UNUserNotificationCenter.current().delegate = self
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "cloud", accessibilityDescription: "bhpan")
         statusItem.button?.image?.isTemplate = true
@@ -64,6 +67,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let symbol: String
         if model.syncing {
             symbol = "arrow.triangle.2.circlepath"
+        } else if !model.activity.active.isEmpty {
+            let downloads = model.activity.active.filter { $0.kind == .download }.count
+            let uploads = model.activity.active.count - downloads
+            if uploads == 0 {
+                symbol = "arrow.down.circle"
+            } else if downloads == 0 {
+                symbol = "arrow.up.circle"
+            } else {
+                symbol = "arrow.up.arrow.down.circle"
+            }
         } else if model.session == nil {
             symbol = "cloud"
         } else if !model.domainEnabled {
@@ -75,7 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "bhpan")
         statusItem.button?.image?.isTemplate = true
-        statusItem.button?.toolTip = "bhpan — \(model.statusText)"
+        var tooltip = "bhpan — \(model.statusText)"
+        if !model.activity.active.isEmpty {
+            tooltip += " · " + L10n.t("\(model.activity.active.count) 项传输", "\(model.activity.active.count) transfers")
+        }
+        statusItem.button?.toolTip = tooltip
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -101,12 +118,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.isEnabled = false
             menu.addItem(item)
         }
+        if !model.favorites.isEmpty {
+            menu.addItem(.separator())
+            for (index, favorite) in model.favorites.enumerated() {
+                let entry = item(favorite.name, #selector(favoriteClicked(_:)))
+                entry.tag = index
+                entry.image = NSImage(systemSymbolName: favorite.isDir ? "folder" : "doc", accessibilityDescription: nil)
+                menu.addItem(entry)
+            }
+        }
         menu.addItem(.separator())
         if model.session == nil {
             menu.addItem(item(L10n.t("登录…", "Sign in…"), #selector(showLogin)))
             menu.addItem(.separator())
         } else {
             menu.addItem(item(L10n.t("在 Finder 中打开", "Open in Finder"), #selector(openFinder)))
+            menu.addItem(item(L10n.t("搜索…", "Search…"), #selector(showSearch)))
+            menu.addItem(item(L10n.t("上传文件夹…", "Upload Folder…"), #selector(uploadFolder)))
             menu.addItem(item(L10n.t("刷新 Finder", "Refresh Finder"), #selector(refreshFinder)))
             if !model.domainEnabled {
                 menu.addItem(item(L10n.t("在系统设置中启用…", "Enable in System Settings…"), #selector(openExtensionsSettings)))
@@ -140,6 +168,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openExtensionsSettings() {
         model.openExtensionsSettings()
+    }
+
+    @objc private func favoriteClicked(_ sender: NSMenuItem) {
+        guard sender.tag >= 0, sender.tag < model.favorites.count else { return }
+        model.revealFavorite(model.favorites[sender.tag])
+    }
+
+    @objc private func uploadFolder() {
+        model.chooseAndUploadFolder()
+    }
+
+    @objc private func showSearch() {
+        if searchWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 420),
+                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.title = L10n.t("搜索", "Search")
+            window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: 460, height: 320)
+            window.center()
+            window.contentView = NSHostingView(rootView: SearchView(model: model))
+            searchWindow = window
+        }
+        searchWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
     }
 
     @objc private func showLogin() {

@@ -17,7 +17,7 @@ DIST="${ROOT}/dist"
 APP="${DIST}/BHPan.app"
 APPEX="${APP}/Contents/PlugIns/BHPanFileProvider.appex"
 SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64)
-VERSION="${VERSION:-0.5.0}"
+VERSION="${VERSION:-0.6.0}"
 APP_GROUP="group.com.anthonyrm.bhpan"
 
 fail() { echo "error: $*" >&2; exit 1; }
@@ -117,6 +117,42 @@ cat > "${APPEX}/Contents/Info.plist" <<PLIST
         <key>NSExtensionFileProviderActionActivationRule</key>
         <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canEvict == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
       </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.pin</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_PIN</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canPin == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.unpin</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_UNPIN</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canPin == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.favoriteAdd</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_FAVORITE_ADD</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canFavorite == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.favoriteRemove</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_FAVORITE_REMOVE</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canFavorite == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.openWeb</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_OPEN_WEB</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canOpenWeb == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.copyLink</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_COPY_LINK</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canCopyLink == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
     </array>
   </dict>
 </dict>
@@ -127,10 +163,22 @@ printf 'XPC!????' > "${APPEX}/Contents/PkgInfo"
 cat > "${APPEX}/Contents/Resources/en.lproj/Localizable.strings" <<'STRINGS'
 "ACTION_DOWNLOAD" = "Download Now";
 "ACTION_EVICT" = "Remove Download";
+"ACTION_PIN" = "Keep Offline";
+"ACTION_UNPIN" = "Remove Offline Pin";
+"ACTION_FAVORITE_ADD" = "Add to Favorites";
+"ACTION_FAVORITE_REMOVE" = "Remove from Favorites";
+"ACTION_OPEN_WEB" = "Open in Web";
+"ACTION_COPY_LINK" = "Copy Link";
 STRINGS
 cat > "${APPEX}/Contents/Resources/zh-Hans.lproj/Localizable.strings" <<'STRINGS'
 "ACTION_DOWNLOAD" = "下载到本机";
 "ACTION_EVICT" = "移除本地副本";
+"ACTION_PIN" = "保持离线";
+"ACTION_UNPIN" = "取消离线标记";
+"ACTION_FAVORITE_ADD" = "添加到收藏";
+"ACTION_FAVORITE_REMOVE" = "从收藏移除";
+"ACTION_OPEN_WEB" = "在网页中打开";
+"ACTION_COPY_LINK" = "复制链接";
 STRINGS
 
 WORK="$(mktemp -d -t bhpan-sign)"

@@ -1,4 +1,34 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23 ~02:10, v0.5.0)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.6.0)
+
+Resume checklist for a fresh session (profile `macos-swift`, repo
+`/Users/anthonyrm/Projets/bhpan-for-mac`):
+
+1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
+2. `git log --oneline -5` → HEAD: v0.6.0 (ten UX features: own share links, save link
+   to drive, search, conflict copies, revisions/restore, pins + clear cache, transfer
+   notifications/retry, favourites, web/copy Finder actions, chunked + folder uploads).
+3. `./scripts/verify.sh` (90 tests, 5 suites) — green. `./scripts/build_app.sh` builds
+   `dist/BHPan-0.6.0.zip`.
+4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
+   GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
+   `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
+   `--probe-write <path> <text>`, `--probe-menu`.
+   (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
+   AGENTS.md timed out earlier, do not retry without consent.)
+
+## v0.6.0 notes
+
+- New state files: `owned-links.json` (0600), `favorites.json` (0600), `pins.json`
+  (0600), `action-queue.json` (extension → app UI actions; drained each second).
+- 8 Finder actions in Info.plist; new item `userInfo` keys (canPin/canFavorite/
+  canOpenWeb/canCopyLink) appear after the daemon re-enumerates a folder (FPFS caches
+  item metadata; `fileproviderctl evaluate` showed old cached userInfo until refreshed).
+- Extension `modify` no longer blind-overwrites: `uploadResolvingConflict` (Core,
+  unit-tested) uploads a timestamped conflict copy when remote rev moved.
+- Version retention caveat: fresh test files often only expose the current revision.
+- Remaining known gaps: no in-flight transfer cancel (FileProvider owns URLSession),
+  no multi-account, Finder search integration not implemented (menu-bar + CLI only).
+
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):

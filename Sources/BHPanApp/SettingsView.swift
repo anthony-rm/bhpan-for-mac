@@ -13,6 +13,8 @@ struct SettingsView: View {
                 storageSection
                 librariesSection
                 linksSection
+                favoritesSection
+                ownLinksSection
                 mirrorSection
                 languageSection
             }
@@ -23,6 +25,7 @@ struct SettingsView: View {
         .onAppear {
             model.refreshDomainStatus()
             model.refreshShareLinks()
+            model.refreshExtensionState()
             Task {
                 await model.refreshQuota()
                 await model.refreshCacheStats()
@@ -131,6 +134,12 @@ struct SettingsView: View {
                     Text(Fmt.clock(record.startedDate))
                         .font(.caption)
                         .foregroundColor(.secondary)
+                    if record.kind == .download && record.ok != true && record.itemIdentifier != nil {
+                        Button(L10n.t("重试", "Retry")) {
+                            model.retryTransfer(record)
+                        }
+                        .font(.caption)
+                    }
                 }
             }
         }
@@ -153,6 +162,32 @@ struct SettingsView: View {
                 statRow(L10n.t("登录令牌有效至", "Session valid until"), Fmt.dateTime(session.expiresAt))
             }
             statRow(L10n.t("版本", "Version"), model.appVersion)
+            HStack(spacing: 8) {
+                Button(L10n.t("清理已下载缓存", "Clear Downloaded Cache")) {
+                    Task { await model.clearDownloadedCache() }
+                }
+                if let message = model.cacheClearMessage {
+                    Text(message)
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                }
+            }
+            if !model.pins.isEmpty {
+                ForEach(model.pins) { pin in
+                    HStack(spacing: 8) {
+                        Image(systemName: "pin")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Text(pin.name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button(L10n.t("取消离线", "Unpin")) {
+                            model.removePin(pin)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -211,7 +246,7 @@ struct SettingsView: View {
             if let message = model.linkMessage {
                 Text(message)
                     .font(.callout)
-                    .foregroundColor(.red)
+                    .foregroundColor(.secondary)
             }
             if model.shareLinks.isEmpty {
                 Text(L10n.t("暂无共享链接", "No shared links"))
@@ -230,8 +265,106 @@ struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                     Spacer()
+                    if model.importBusyLinkID == link.id {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Button(L10n.t("保存到我的网盘", "Save to My Drive")) {
+                            Task { await model.importShareLink(link) }
+                        }
+                        .disabled(model.importBusyLinkID != nil)
+                    }
                     Button(L10n.t("移除", "Remove")) {
                         model.removeShareLink(link.id)
+                    }
+                }
+            }
+        }
+    }
+
+    private var favoritesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("收藏", "Favorites"))
+                .font(.headline)
+            if model.favorites.isEmpty {
+                Text(L10n.t("在 Finder 中右键项目选择「添加到收藏」", "Right-click an item in Finder and choose Add to Favorites"))
+                    .foregroundColor(.secondary)
+            }
+            ForEach(model.favorites) { item in
+                HStack(spacing: 8) {
+                    Image(systemName: item.isDir ? "folder" : "doc")
+                        .foregroundColor(.secondary)
+                    Button(item.name) {
+                        model.revealFavorite(item)
+                    }
+                    .buttonStyle(.plain)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    Spacer()
+                    Button(L10n.t("移除", "Remove")) {
+                        model.removeFavorite(item)
+                    }
+                }
+            }
+        }
+    }
+
+    private var ownLinksSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("我的分享链接", "My share links"))
+                .font(.headline)
+            HStack(spacing: 8) {
+                TextField(L10n.t("远端路径，例如 我的文档库/课程/资料", "Remote path, e.g. 我的文档库/Course"), text: $model.ownLinkPath)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await model.createOwnLink() } }
+                TextField(L10n.t("标题", "Title"), text: $model.ownLinkTitle)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 140)
+            }
+            HStack(spacing: 8) {
+                TextField(L10n.t("到期 YYYY-MM-DD（留空永久）", "Expires YYYY-MM-DD (optional)"), text: $model.ownLinkExpires)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 210)
+                SecureField(L10n.t("提取码（可选）", "Code (optional)"), text: $model.ownLinkPassword)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 160)
+                Button(L10n.t("创建", "Create")) {
+                    Task { await model.createOwnLink() }
+                }
+                .disabled(model.ownLinkPath.trimmingCharacters(in: .whitespaces).isEmpty || model.ownLinkBusy)
+            }
+            if let message = model.ownLinkMessage {
+                Text(message)
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+            }
+            if model.ownedLinks.isEmpty {
+                Text(L10n.t("尚未创建分享链接", "No share links created yet"))
+                    .foregroundColor(.secondary)
+            }
+            ForEach(model.ownedLinks) { link in
+                HStack(spacing: 8) {
+                    Image(systemName: link.isExpired() ? "link.badge.plus" : "link")
+                        .foregroundColor(.secondary)
+                    Text(link.title)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if link.password != nil {
+                        Image(systemName: "lock")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    if link.isExpired() {
+                        Text(L10n.t("已过期", "Expired"))
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
+                    Spacer()
+                    Button(L10n.t("复制链接", "Copy Link")) {
+                        model.copyText(link.url)
+                    }
+                    Button(L10n.t("取消分享", "Revoke")) {
+                        Task { await model.revokeOwnLink(link.id) }
                     }
                 }
             }

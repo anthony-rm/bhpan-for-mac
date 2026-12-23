@@ -1,6 +1,8 @@
 import Foundation
 import AppKit
 import Combine
+import UserNotifications
+import FileProvider
 import BHPanCore
 
 @MainActor
@@ -33,6 +35,21 @@ final class AppModel: ObservableObject {
     @Published var linkPasswordInput = ""
     @Published var linkBusy = false
     @Published var linkMessage: String?
+    @Published var importBusyLinkID: String?
+    @Published var ownedLinks: [OwnedShareLink] = []
+    @Published var ownLinkPath = ""
+    @Published var ownLinkTitle = ""
+    @Published var ownLinkPassword = ""
+    @Published var ownLinkExpires = ""
+    @Published var ownLinkBusy = false
+    @Published var ownLinkMessage: String?
+    @Published var favorites: [FavoriteItem] = []
+    @Published var pins: [PinRecord] = []
+    @Published var searchQuery = ""
+    @Published var searchResults: [SearchResult] = []
+    @Published var searchBusy = false
+    @Published var searchMessage: String?
+    @Published var cacheClearMessage: String?
 
     let paths: BHPanPaths
     private let sessionStore: SessionStore
@@ -40,7 +57,12 @@ final class AppModel: ObservableObject {
     private let stateStore: SyncStateStore
     private let activityStore: ActivityStore
     private let shareLinkStore: ShareLinkStore
+    private let ownedLinkStore: OwnedLinkStore
+    private let favoriteStore: FavoriteStore
+    private let pinStore: PinStore
+    private let actionQueueStore: ActionQueueStore
     private let shareLinkClient = ShareLinkClient()
+    private var notifiedTransfers: Set<String> = []
     private var stateFile: SyncStateFile
     private var syncTask: Task<Void, Never>?
     private var monitorTask: Task<Void, Never>?
@@ -69,12 +91,20 @@ final class AppModel: ObservableObject {
         self.stateStore = stateStore
         self.activityStore = ActivityStore(paths: paths)
         self.shareLinkStore = shareLinkStore
+        self.ownedLinkStore = OwnedLinkStore(paths: paths)
+        self.favoriteStore = FavoriteStore(paths: paths)
+        self.pinStore = PinStore(paths: paths)
+        self.actionQueueStore = ActionQueueStore(paths: paths)
         self.config = config
         self.localRootText = config.localRoot
         self.session = session
         self.stateFile = stateStore.load()
         self.enabledIds = Set(config.enabledLibraryIds)
         self.shareLinks = shareLinkStore.load()
+        self.ownedLinks = ownedLinkStore.load()
+        self.favorites = favoriteStore.load()
+        self.pins = pinStore.load()
+        self.notifiedTransfers = Set(ActivityStore(paths: paths).snapshot().recent.map(\.id))
         L10n.apply(config.language)
         self.domainEnabled = FinderLocation.isEnabled()
         self.statusText = session == nil ? L10n.t("未登录", "Signed out") : L10n.t("准备就绪", "Ready")
@@ -120,10 +150,74 @@ final class AppModel: ObservableObject {
         let snapshot = activityStore.snapshot()
         if snapshot != activity {
             activity = snapshot
+            notifyNewTransfers(snapshot.recent)
+            onStatusChange?()
+        }
+        drainPendingActions()
+        if tick % 2 == 0 {
+            refreshExtensionState()
         }
         if tick % 15 == 0 { await refreshQuota() }
         if tick % 30 == 5 { await refreshCacheStats() }
         if tick % 30 == 10 { refreshDiskSpace() }
+    }
+
+    func refreshExtensionState() {
+        let freshFavorites = favoriteStore.load()
+        if freshFavorites != favorites { favorites = freshFavorites }
+        let freshPins = pinStore.load()
+        if freshPins != pins { pins = freshPins }
+        let freshLinks = ownedLinkStore.load()
+        if freshLinks != ownedLinks { ownedLinks = freshLinks }
+    }
+
+    private func drainPendingActions() {
+        let requests = actionQueueStore.drain()
+        for request in requests {
+            switch request.kind {
+            case .open:
+                if let url = URL(string: request.payload) { NSWorkspace.shared.open(url) }
+            case .copy:
+                copyText(request.payload)
+            }
+        }
+    }
+
+    private func notifyNewTransfers(_ recent: [TransferRecord]) {
+        for record in recent where !notifiedTransfers.contains(record.id) {
+            notifiedTransfers.insert(record.id)
+            guard record.endedAt != nil else { continue }
+            let duration = (record.endedAt ?? record.startedAt) - record.startedAt
+            let long = duration >= 3 || record.size >= 4 * 1024 * 1024
+            if record.ok != true || long {
+                Self.postTransferNotification(record)
+            }
+        }
+    }
+
+    private static func postTransferNotification(_ record: TransferRecord) {
+        let center = UNUserNotificationCenter.current()
+        let deliver: @Sendable () -> Void = {
+            let content = UNMutableNotificationContent()
+            let ok = record.ok == true
+            let noun = record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+            content.title = ok ? L10n.t("\\(noun)完成", "\\(noun) complete") : L10n.t("\\(noun)失败", "\\(noun) failed")
+            content.body = record.name
+            let request = UNNotificationRequest(identifier: record.id, content: content, trigger: nil)
+            center.add(request)
+        }
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted { deliver() }
+                }
+            case .authorized, .provisional:
+                deliver()
+            default:
+                break
+            }
+        }
     }
 
     func refreshQuota() async {
@@ -397,6 +491,200 @@ final class AppModel: ObservableObject {
             FinderLocation.signalChange()
         } catch {
             linkMessage = error.localizedDescription
+        }
+    }
+
+    func importShareLink(_ link: ShareLink) async {
+        guard importBusyLinkID == nil, let session else { return }
+        importBusyLinkID = link.id
+        linkMessage = nil
+        defer { importBusyLinkID = nil }
+        do {
+            let api = client ?? BHPanClient(session: session, store: sessionStore)
+            client = api
+            let libraries = try await api.allLibraries()
+            guard let personal = libraries.first(where: { $0.category == .personal }) ?? libraries.first else {
+                linkMessage = L10n.t("未找到文档库", "No library found")
+                return
+            }
+            _ = try await ShareLinkImporter.importLink(link, linkClient: shareLinkClient, api: api,
+                                                       intoParent: personal.id, name: link.title)
+            linkMessage = L10n.t("已保存到「\\(personal.name)」", "Saved to \(personal.name)")
+            FinderLocation.signalChange()
+        } catch {
+            linkMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Own share links
+
+    func createOwnLink() async {
+        let path = ownLinkPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty, !ownLinkBusy, let session else { return }
+        ownLinkBusy = true
+        ownLinkMessage = nil
+        defer { ownLinkBusy = false }
+        do {
+            let api = client ?? BHPanClient(session: session, store: sessionStore)
+            client = api
+            let libraries = try await api.allLibraries()
+            let resolver = RemotePathResolver(libraries: libraries, api: api)
+            let resolved = try await resolver.resolve(path)
+            let rawTitle = ownLinkTitle.trimmingCharacters(in: .whitespaces)
+            let title = rawTitle.isEmpty ? String(path.split(separator: "/").last ?? "分享") : rawTitle
+            var expiry: Date?
+            let expiryText = ownLinkExpires.trimmingCharacters(in: .whitespaces)
+            if !expiryText.isEmpty {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.dateFormat = "yyyy-MM-dd"
+                guard let day = formatter.date(from: expiryText) else {
+                    ownLinkMessage = L10n.t("到期日期格式应为 YYYY-MM-DD", "Expiry should be YYYY-MM-DD")
+                    return
+                }
+                expiry = day.addingTimeInterval(86399)
+            }
+            let code = ownLinkPassword.isEmpty ? nil : ownLinkPassword
+            let link = try await api.createShareLink(docid: resolved.docid, isDir: resolved.isDir, title: title,
+                                                     expiresAt: expiry, password: code)
+            ownedLinks = (try? ownedLinkStore.add(link)) ?? [link] + ownedLinks
+            ownLinkPath = ""
+            ownLinkTitle = ""
+            ownLinkPassword = ""
+            ownLinkExpires = ""
+            ownLinkMessage = L10n.t("已创建分享链接", "Share link created")
+        } catch {
+            ownLinkMessage = error.localizedDescription
+        }
+    }
+
+    func revokeOwnLink(_ id: String) async {
+        guard let session else { return }
+        ownLinkMessage = nil
+        do {
+            let api = client ?? BHPanClient(session: session, store: sessionStore)
+            client = api
+            try await api.revokeShareLink(id: id)
+            ownedLinks = (try? ownedLinkStore.remove(id: id)) ?? ownedLinks.filter { $0.id != id }
+        } catch {
+            ownLinkMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Favourites, pins, cache, search
+
+    func copyText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    func removeFavorite(_ item: FavoriteItem) {
+        favorites = (try? favoriteStore.remove(id: item.id)) ?? favorites.filter { $0.id != item.id }
+    }
+
+    func revealFavorite(_ item: FavoriteItem) {
+        Task {
+            if let url = await FinderLocation.visibleURL(for: item.id) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return
+            }
+            if let docid = item.docid,
+               let url = WebURL.item(docid: docid, isDir: item.isDir, server: session?.server ?? AuthFlow.defaultServer) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    func removePin(_ pin: PinRecord) {
+        pins = (try? pinStore.remove(id: pin.id)) ?? pins.filter { $0.id != pin.id }
+    }
+
+    func retryTransfer(_ record: TransferRecord) {
+        guard record.kind == .download, let identifier = record.itemIdentifier, let manager = FinderLocation.manager else { return }
+        manager.requestDownloadForItem(withIdentifier: NSFileProviderItemIdentifier(identifier), requestedRange: nil) { _ in }
+    }
+
+    func clearDownloadedCache() async {
+        guard let manager = FinderLocation.manager else {
+            cacheClearMessage = L10n.t("Finder 位置不可用", "Finder location unavailable")
+            return
+        }
+        cacheClearMessage = nil
+        let index = MetadataIndex(fileURL: paths.metadataFile)
+        let currentPins = pinStore.load()
+        func isPinned(_ record: FinderItemRecord) -> Bool {
+            currentPins.contains { pin in
+                pin.docid == record.docid || (pin.isDir && record.docid.hasPrefix(pin.docid + "/"))
+            }
+        }
+        let records = await index.allRecords()
+        var evicted = 0
+        for record in records where record.kind == .file && !record.readOnly && !isPinned(record) {
+            let removed: Bool = await withCheckedContinuation { continuation in
+                manager.evictItem(identifier: NSFileProviderItemIdentifier(record.id)) { error in
+                    continuation.resume(returning: error == nil)
+                }
+            }
+            if removed { evicted += 1 }
+        }
+        cacheClearMessage = L10n.t("已清理 \(evicted) 个本地副本", "Removed \(evicted) local copies")
+        await refreshCacheStats()
+    }
+
+    func runSearch() async {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, let session, !searchBusy else {
+            if query.isEmpty { searchResults = []; searchMessage = nil }
+            return
+        }
+        searchBusy = true
+        searchMessage = nil
+        defer { searchBusy = false }
+        let api = client ?? BHPanClient(session: session, store: sessionStore)
+        client = api
+        do {
+            searchResults = try await api.search(query, rows: 50)
+            if searchResults.isEmpty { searchMessage = L10n.t("没有结果", "No results") }
+        } catch {
+            searchResults = []
+            searchMessage = error.localizedDescription
+        }
+    }
+
+    func openSearchResult(_ result: SearchResult) {
+        let server = session?.server ?? AuthFlow.defaultServer
+        if let url = WebURL.item(docid: result.docid, isDir: result.isDir, server: server) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func chooseAndUploadFolder() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            uploadFolder(url)
+        }
+    }
+
+    private func uploadFolder(_ url: URL) {
+        guard let session else { return }
+        updateStatus(L10n.t("上传中…", "Uploading…"))
+        Task {
+            do {
+                let api = client ?? BHPanClient(session: session, store: sessionStore)
+                client = api
+                let libraries = try await api.allLibraries()
+                guard let personal = libraries.first(where: { $0.category == .personal }) ?? libraries.first else { return }
+                _ = try await api.uploadDirectory(at: url, parentDocid: personal.id)
+                FinderLocation.signalChange()
+                updateStatus(statusLine())
+            } catch {
+                lastError = error.localizedDescription
+                updateStatus(error.localizedDescription)
+            }
         }
     }
 

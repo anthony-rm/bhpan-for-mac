@@ -51,9 +51,28 @@ enum BHPanAppMain {
             if let coordError { print("coord error:", coordError.localizedDescription) }
             return
         }
+        if CommandLine.arguments.contains("--probe-write") {
+            _ = NSApplication.shared
+            let rest = Array(CommandLine.arguments.drop(while: { $0 != "--probe-write" }).dropFirst())
+            let raw = rest.first ?? ""
+            let text = rest.dropFirst().first ?? ""
+            let url = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
+            var coordError: NSError?
+            var writeError: Error?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { writeURL in
+                do {
+                    try Data(text.utf8).write(to: writeURL, options: .atomic)
+                } catch {
+                    writeError = error
+                }
+            }
+            print("probe write path=\(raw) coord=\(coordError?.localizedDescription ?? "ok") write=\(writeError?.localizedDescription ?? "ok")")
+            return
+        }
         if CommandLine.arguments.contains("--probe-signal") {
             _ = NSApplication.shared
             let manager = FinderLocation.manager
+            let extra = CommandLine.arguments.drop(while: { $0 != "--probe-signal" }).dropFirst().first ?? ""
             let sem1 = DispatchSemaphore(value: 0)
             manager?.signalEnumerator(for: .rootContainer) { error in
                 print("signal root:", error?.localizedDescription ?? "ok")
@@ -66,6 +85,14 @@ enum BHPanAppMain {
                 sem2.signal()
             }
             _ = sem2.wait(timeout: .now() + 10)
+            if !extra.isEmpty {
+                let sem3 = DispatchSemaphore(value: 0)
+                manager?.signalEnumerator(for: NSFileProviderItemIdentifier(extra)) { error in
+                    print("signal \(extra):", error?.localizedDescription ?? "ok")
+                    sem3.signal()
+                }
+                _ = sem3.wait(timeout: .now() + 10)
+            }
             Thread.sleep(forTimeInterval: 3)
             return
         }

@@ -56,6 +56,15 @@ enum FinderLocation {
         manager.signalEnumerator(for: .workingSet) { _ in }
     }
 
+    static func visibleURL(for identifier: String) async -> URL? {
+        guard let manager else { return nil }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<URL?, Never>) in
+            manager.getUserVisibleURL(for: NSFileProviderItemIdentifier(identifier)) { url, _ in
+                continuation.resume(returning: url)
+            }
+        }
+    }
+
     static func isEnabled() -> Bool {
         BHPanShared.domainEnabled()
     }

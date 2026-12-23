@@ -374,3 +374,58 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   and logged the download in `activity.json`. `--probe-signal` signals root+workingSet
   and `--probe-root` lists the visible root. Extension debug logging: bounded 500 KB,
   errors only.
+
+## v0.6.0 — ten UX features (2026-12-23)
+
+- **Own share links**: Core `OwnedShareLink`/`OwnedLinkStore` (`owned-links.json` 0600),
+  `BHPanClient.itemShareLinks/createShareLink/revokeShareLink` (root API
+  `/api/shared-link/v1/...`); Settings 「我的分享链接」 (path/title/expiry/code, copy,
+  revoke); CLI `bhpan share [path|ls|rm]`. Live-verified: created a link to a temp
+  folder, `share ls` listed it, `share rm` revoked it, server list empty; local record
+  removed.
+- **Save link to my drive**: Core `ShareLinkImporter` (anon list/download → signed-in
+  upload, unique folder name, recreates subfolders). Settings subscription row button;
+  CLI `bhpan link <url> --save <remote path>`. Live-verified on a nested temp folder:
+  `imported: [('sub', -1), ('top.txt', 8)]`, sub `[('inner.txt', 10)]`, cleanup 200.
+- **Search**: `BHPanClient.search` (`POST /api/ecosearch/v1/file-search`, fields are
+  heterogeneous: `title`/`doc_type` are arrays — parsed with JSONSerialization), menu-bar
+  Search window (opens result web URL), CLI `bhpan search [--json] [--rows]`. Live:
+  `bhpan search Project --rows 3` printed 3 indexed hits; JSON includes webURL.
+- **Conflict detection**: Core `RemoteAPI.uploadResolvingConflict` compares parent
+  listing rev with cached rev; on mismatch uploads `name (conflict YYYY-MM-DD HH.mm.ss).ext`
+  instead of overwriting. Extension modify uses it. Unit-tested both branches with
+  FakeRemoteAPI (2 new tests). Live Finder write verification blocked headlessly: the
+  daemon did not hold an active enumerator after extension restart, so a fresh remote
+  temp folder never reached FPFS (probe-list returned Code 260); logic covered by tests.
+- **Version history**: `BHPanClient.revisions/restoreRevision` (`file/revisions`,
+  `file/restorerevision`); CLI `bhpan revisions`, `bhpan restore`. Live: revisions listed
+  latest rev; restore succeeded earlier (probe_features2: restored 028B…, new rev
+  C71E…). Note: fresh test files often return only the current revision (server
+  retention/timing); documented as limitation.
+- **Pins + clear cache**: `PinStore` (`pins.json`), Finder actions pin/unpin (+ subtree
+  download), Settings pins list + 「清理已下载缓存」 evicting non-pinned non-link cached
+  files; CLI `bhpan pins [rm]`. Pins survive cleanup via docid prefix matching (tested).
+- **Transfer centre**: `TransferRecord.itemIdentifier` (optional, backward compatible),
+  extension records identifier for fetch/upload; app posts macOS notifications for long
+  (≥3 s or ≥4 MB) or failed transfers (permission requested lazily), retry button for
+  failed downloads in Settings, menu-bar icon switches to download/upload arrows with
+  count tooltip. In-flight cancellation is not possible through FileProvider; documented.
+- **Favourites**: `FavoriteStore` (`favorites.json`), Finder actions add/remove, menu-bar
+  quick list (top of menu, click reveals in Finder via `getUserVisibleURL` fallback web),
+  Settings section, CLI `bhpan fav [add|rm|ls]`. CLI add/ls/rm live-verified.
+- **Web/copy custom actions**: `WebURL` (portal `/anyshare/<lang>/dir/<docid>` dirs,
+  `?sel=` files; share-link items use `/link/<id>`), extension actions openWeb/copyLink
+  enqueue `ActionRequest` into `action-queue.json`; app drains each second with
+  `NSWorkspace`/`NSPasteboard` (extension stays AppKit-free per verify.sh). CLI
+  `bhpan url [--open]`; `fileproviderctl evaluate` parsed all 8 action rules (new ones
+  evaluated NO on cached old item metadata; they activate once Finder re-enumerates the
+  folder and refreshes `userInfo`).
+- **Chunked + folder uploads**: `BHPanClient.uploadChunked` for >8 MB
+  (`osinitmultiupload` → 4 MB `osuploadpart` signed PUTs with ETag, retries →
+  `oscompleteupload` multipart XML + JSON authrequest → `osendupload`); CLI `upload`
+  handles directories (`BHPanClient.uploadDirectory`), menu-bar 「上传文件夹…」 (personal
+  library). Live-verified 9 MB+ random file: remote size match and SHA-256 roundtrip
+  match; folder upload recreated nested tree; import/link tests exercised nested uploads.
+- Infra: `BHPanApp --probe-write <path> <text>` (coordinated write, used for conflict
+  attempt), `--probe-signal [itemId]` optional container signal. 90 tests in 5 suites
+  pass; `scripts/build_app.sh` VERSION 0.6.0; 8 FileProvider actions plist-validated.

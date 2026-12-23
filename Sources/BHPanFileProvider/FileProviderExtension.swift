@@ -9,6 +9,12 @@ import BHPanCore
 enum FPAction {
     static let download = "com.anthonyrm.bhpan.action.download"
     static let evict = "com.anthonyrm.bhpan.action.evict"
+    static let pin = "com.anthonyrm.bhpan.action.pin"
+    static let unpin = "com.anthonyrm.bhpan.action.unpin"
+    static let favoriteAdd = "com.anthonyrm.bhpan.action.favoriteAdd"
+    static let favoriteRemove = "com.anthonyrm.bhpan.action.favoriteRemove"
+    static let openWeb = "com.anthonyrm.bhpan.action.openWeb"
+    static let copyLink = "com.anthonyrm.bhpan.action.copyLink"
 }
 
 func fpMapError(_ error: Error) -> Error {
@@ -114,8 +120,18 @@ final class BHPanItem: NSObject, NSFileProviderItem {
     }
 
     var userInfo: [AnyHashable: Any]? {
-        if record.kind == .category { return ["canDownload": false, "canEvict": false] }
-        return ["canDownload": true, "canEvict": true]
+        if record.kind == .category {
+            return ["canDownload": false, "canEvict": false, "canPin": false,
+                    "canFavorite": false, "canOpenWeb": false, "canCopyLink": false]
+        }
+        let isLink = FinderIdentifiers.linkID(fromSubscription: record.id) != nil
+            || FinderIdentifiers.linkID(fromContent: record.id) != nil
+        if isLink {
+            return ["canDownload": true, "canEvict": true, "canPin": false,
+                    "canFavorite": true, "canOpenWeb": true, "canCopyLink": true]
+        }
+        return ["canDownload": true, "canEvict": true, "canPin": true,
+                "canFavorite": true, "canOpenWeb": true, "canCopyLink": true]
     }
 }
 
@@ -373,7 +389,7 @@ actor FileProviderBackend {
         }
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
-        let transfer = activity.begin(kind: .download, name: record.name, size: record.size)
+        let transfer = activity.begin(kind: .download, name: record.name, size: record.size, identifier: record.id)
         do {
             _ = try await api.download(docid: record.docid, to: tmp)
         } catch {
@@ -400,7 +416,7 @@ actor FileProviderBackend {
         }
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
-        let transfer = activity.begin(kind: .download, name: record.name, size: record.size)
+        let transfer = activity.begin(kind: .download, name: record.name, size: record.size, identifier: record.id)
         do {
             _ = try await shareLinkClient.download(link, docid: record.docid, rev: record.rev, to: tmp)
         } catch {
@@ -518,18 +534,37 @@ actor FileProviderBackend {
             if contentsURL != nil { throw NSFileProviderError(.cannotSynchronize) }
         } else if let contentsURL {
             let size = (try? FileManager.default.attributesOfItem(atPath: contentsURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-            let transfer = activity.begin(kind: .upload, name: record.name, size: size)
-            let uploaded: UploadedFile
+            var remoteParentDocid: String?
+            if let parent = try? await self.record(for: record.parentId), !parent.docid.isEmpty {
+                remoteParentDocid = parent.docid
+            }
+            let transfer = activity.begin(kind: .upload, name: record.name, size: size, identifier: record.id)
+            let outcome: ConflictUploadOutcome
             do {
-                uploaded = try await api.upload(parent: record.parentId, name: record.name, existingDocId: record.docid, fileURL: contentsURL, length: size)
+                outcome = try await api.uploadResolvingConflict(parentDocid: remoteParentDocid, name: record.name,
+                                                                existingDocid: record.docid, cachedRev: record.rev,
+                                                                fileURL: contentsURL, length: size)
             } catch {
                 activity.end(transfer, ok: false)
                 throw error
             }
             activity.end(transfer, ok: true)
-            record.rev = uploaded.rev
-            record.size = uploaded.size
-            record.modified = Date().timeIntervalSince1970
+            switch outcome {
+            case .overwritten(let uploaded):
+                record.rev = uploaded.rev
+                record.size = uploaded.size
+                record.modified = Date().timeIntervalSince1970
+            case .conflictCopy(let uploaded, let copyName):
+                var copy = FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: uploaded.docid),
+                                            parentId: record.parentId, docid: uploaded.docid, name: copyName,
+                                            isDir: false, size: uploaded.size, rev: uploaded.rev,
+                                            modified: Date().timeIntervalSince1970, kind: .file)
+                copy = await stabilized(copy)
+                await index.set([copy])
+                await index.save()
+                log("conflict on \(record.name): remote rev changed, uploaded \(copyName)")
+                return existing
+            }
         }
         await index.set([record])
         await index.save()
@@ -549,6 +584,47 @@ actor FileProviderBackend {
         }
         await index.removeSubtree(identifier)
         await index.save()
+    }
+
+    // MARK: - Favourites, offline pins and web links
+
+    private func serverBase() -> String {
+        store.load()?.server ?? AuthFlow.defaultServer
+    }
+
+    func webURL(for identifier: String) async -> URL? {
+        if let linkID = FinderIdentifiers.linkID(fromSubscription: identifier) {
+            return WebURL.shareLink(id: linkID, server: serverBase())
+        }
+        if let linkID = FinderIdentifiers.linkID(fromContent: identifier) {
+            return WebURL.shareLink(id: linkID, server: serverBase())
+        }
+        guard identifier != FinderIdentifiers.root, identifier != FinderIdentifiers.links,
+              let record = try? await record(for: identifier), !record.docid.isEmpty else { return nil }
+        return WebURL.item(docid: record.docid, isDir: record.isDir, server: serverBase())
+    }
+
+    func addFavorite(identifier: String) async throws -> FavoriteItem? {
+        guard let record = try? await record(for: identifier), record.kind != .category else { return nil }
+        let item = FavoriteItem(id: record.id, name: record.name, docid: record.docid.isEmpty ? nil : record.docid,
+                                isDir: record.isDir)
+        _ = try FavoriteStore(paths: paths).add(item)
+        return item
+    }
+
+    func removeFavorite(identifier: String) {
+        _ = try? FavoriteStore(paths: paths).remove(id: identifier)
+    }
+
+    func addPin(identifier: String) async throws -> PinRecord? {
+        guard let record = try? await record(for: identifier), !record.docid.isEmpty, !record.readOnly else { return nil }
+        let pin = PinRecord(id: record.id, name: record.name, docid: record.docid, isDir: record.isDir)
+        _ = try PinStore(paths: paths).add(pin)
+        return pin
+    }
+
+    func removePin(identifier: String) {
+        _ = try? PinStore(paths: paths).remove(id: identifier)
     }
 
     /// Recursively collect every file id under `identifier`, filling the cache from the API
@@ -771,15 +847,42 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         }
         Task {
             do {
+                let action = actionIdentifier.rawValue
                 for identifier in itemIdentifiers {
                     let key = identifier == .rootContainer ? FinderIdentifiers.root : identifier.rawValue
-                    let files = try await backend.fileIdentifiers(inSubtreeOf: key)
-                    for fileId in files {
-                        if actionIdentifier.rawValue == FPAction.download {
+                    switch action {
+                    case FPAction.openWeb:
+                        if let url = await backend.webURL(for: key) {
+                            ActionQueueStore(paths: backend.paths).enqueue(ActionRequest(kind: .open, payload: url.absoluteString))
+                        }
+                    case FPAction.copyLink:
+                        if let url = await backend.webURL(for: key) {
+                            ActionQueueStore(paths: backend.paths).enqueue(ActionRequest(kind: .copy, payload: url.absoluteString))
+                        }
+                    case FPAction.favoriteAdd:
+                        _ = try await backend.addFavorite(identifier: key)
+                    case FPAction.favoriteRemove:
+                        await backend.removeFavorite(identifier: key)
+                    case FPAction.pin:
+                        _ = try await backend.addPin(identifier: key)
+                        let files = try await backend.fileIdentifiers(inSubtreeOf: key)
+                        for fileId in files {
+                            try? await requestDownload(manager: manager, identifier: fileId)
+                        }
+                    case FPAction.unpin:
+                        await backend.removePin(identifier: key)
+                    case FPAction.download:
+                        let files = try await backend.fileIdentifiers(inSubtreeOf: key)
+                        for fileId in files {
                             try await requestDownload(manager: manager, identifier: fileId)
-                        } else if actionIdentifier.rawValue == FPAction.evict {
+                        }
+                    case FPAction.evict:
+                        let files = try await backend.fileIdentifiers(inSubtreeOf: key)
+                        for fileId in files {
                             try await evict(manager: manager, identifier: fileId)
                         }
+                    default:
+                        break
                     }
                     progress.completedUnitCount += 1
                 }

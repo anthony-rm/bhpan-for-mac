@@ -1,0 +1,156 @@
+import Foundation
+import Testing
+@testable import BHPanCore
+
+@Suite("Feature support")
+struct FeatureSupportTests {
+    private func tempPaths() -> BHPanPaths {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bhpan-feature-tests-\(UUID().uuidString)", isDirectory: true)
+        return BHPanPaths(root: root)
+    }
+
+    @Test func webURLs() {
+        let server = "https://bhpan.buaa.edu.cn"
+        let file = WebURL.item(docid: "gns://LIB/FOLDER/OBJ", isDir: false, server: server)
+        #expect(file?.absoluteString == "https://bhpan.buaa.edu.cn/anyshare/zh-cn/dir/LIB/FOLDER?sel=OBJ")
+        let folder = WebURL.item(docid: "gns://LIB/FOLDER", isDir: true, server: server)
+        #expect(folder?.absoluteString == "https://bhpan.buaa.edu.cn/anyshare/zh-cn/dir/LIB/FOLDER")
+        let encoded = WebURL.item(docid: "gns://LIB/我的 文档/文件 a.pdf", isDir: false, server: server)
+        #expect(encoded?.absoluteString.contains("%E6%88%91%E7%9A%84%20%E6%96%87%E6%A1%A3") == true)
+        #expect(encoded?.absoluteString.contains("sel=%E6%96%87%E4%BB%B6%20a.pdf") == true)
+        #expect(WebURL.shareLink(id: "ABC", server: server)?.absoluteString == "https://bhpan.buaa.edu.cn/link/ABC")
+        #expect(WebURL.item(docid: "", isDir: false, server: server) == nil)
+    }
+
+    @Test func ownedLinkStoreRoundTrip() throws {
+        let paths = tempPaths()
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = OwnedLinkStore(paths: paths)
+        #expect(store.load().isEmpty)
+        let never = OwnedShareLink(id: "L1", title: "Course", url: "https://bhpan.buaa.edu.cn/link/L1", docid: "gns://LIB/F", isDir: true,
+                                   expiresAt: "1970-01-01T08:00:00+08:00", password: nil)
+        #expect(never.expiresDate == nil)
+        #expect(!never.isExpired())
+        _ = try store.add(never)
+        let expiring = OwnedShareLink(id: "L2", title: "Old", url: "https://bhpan.buaa.edu.cn/link/L2",
+                                      expiresAt: "2020-01-01T00:00:00Z", password: "abcd")
+        #expect(expiring.expiresDate != nil)
+        #expect(expiring.isExpired())
+        let links = try store.add(expiring)
+        #expect(links.map(\.id) == ["L2", "L1"])
+        _ = try store.add(OwnedShareLink(id: "L1", title: "Renamed", url: "https://bhpan.buaa.edu.cn/link/L1"))
+        #expect(store.load().count == 2)
+        #expect(store.load().first(where: { $0.id == "L1" })?.title == "Renamed")
+        _ = try store.remove(id: "L2")
+        #expect(store.load().map(\.id) == ["L1"])
+        let attrs = try FileManager.default.attributesOfItem(atPath: paths.ownedLinksFile.path)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    }
+
+    @Test func favoriteStoreRoundTrip() throws {
+        let paths = tempPaths()
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = FavoriteStore(paths: paths)
+        _ = try store.add(FavoriteItem(id: "gns:A", name: "Folder", docid: "gns://LIB/A", isDir: true))
+        _ = try store.add(FavoriteItem(id: "gns:B", name: "File", isDir: false))
+        _ = try store.add(FavoriteItem(id: "gns:A", name: "Folder 2", isDir: true))
+        #expect(store.load().count == 2)
+        #expect(store.load().first?.id == "gns:B")
+        _ = try store.remove(id: "gns:A")
+        #expect(store.load().map(\.id) == ["gns:B"])
+    }
+
+    @Test func pinStoreMatchesDescendants() throws {
+        let paths = tempPaths()
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = PinStore(paths: paths)
+        _ = try store.add(PinRecord(id: "gns:D", name: "Dir", docid: "gns://LIB/DIR", isDir: true))
+        _ = try store.add(PinRecord(id: "gns:F", name: "File", docid: "gns://LIB/OTHER/FILE", isDir: false))
+        #expect(store.contains(docid: "gns://LIB/DIR"))
+        #expect(store.contains(docid: "gns://LIB/DIR/SUB/FILE"))
+        #expect(!store.contains(docid: "gns://LIB/DIR2/FILE"))
+        #expect(store.contains(docid: "gns://LIB/OTHER/FILE"))
+        #expect(!store.contains(docid: "gns://LIB/OTHER/FILE2"))
+        _ = try store.remove(id: "gns:D")
+        #expect(!store.contains(docid: "gns://LIB/DIR/SUB"))
+    }
+
+    @Test func actionQueueDrainsOnce() throws {
+        let paths = tempPaths()
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = ActionQueueStore(paths: paths)
+        store.enqueue(ActionRequest(kind: .open, payload: "https://bhpan.buaa.edu.cn/link/X"))
+        store.enqueue(ActionRequest(kind: .copy, payload: "https://bhpan.buaa.edu.cn/anyshare/zh-cn/dir/LIB"))
+        let drained = store.drain()
+        #expect(drained.count == 2)
+        #expect(drained[0].kind == .open)
+        #expect(drained[1].payload.hasSuffix("/dir/LIB"))
+        #expect(store.drain().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: paths.actionsFile.path))
+    }
+
+    @Test func uploadConflictDetection() async throws {
+        let api = FakeRemoteAPI()
+        let folder = try await api.createDir(parent: "gns://LIB", name: "Folder")
+        let temp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let original = temp.appendingPathComponent("note.txt")
+        try Data("v1".utf8).write(to: original)
+        let first = try await api.upload(parent: folder, name: "note.txt", existingDocId: nil, fileURL: original, length: 2)
+        let entry = try await api.listDir(docid: folder).first { $0.name == "note.txt" }!
+        let cachedRev = entry.rev
+
+        try Data("v2 remote".utf8).write(to: original)
+        _ = try await api.upload(parent: folder, name: "note.txt", existingDocId: first.docid, fileURL: original, length: 9)
+
+        try Data("local edit".utf8).write(to: original)
+        let conflict = try await api.uploadResolvingConflict(parentDocid: folder, name: "note.txt", existingDocid: first.docid,
+                                                             cachedRev: cachedRev, fileURL: original, length: 10)
+        guard case .conflictCopy(let copy, let copyName) = conflict else {
+            Issue.record("expected conflict copy")
+            return
+        }
+        #expect(copyName.hasPrefix("note (conflict "))
+        #expect(copyName.hasSuffix(").txt"))
+        #expect(copy.docid != first.docid)
+        let entries = try await api.listDir(docid: folder)
+        #expect(entries.count == 2)
+        let originalData = api.nodes[first.docid]?.data ?? Data()
+        #expect(String(decoding: originalData, as: UTF8.self) == "v2 remote")
+        let copyData = api.nodes[copy.docid]?.data ?? Data()
+        #expect(String(decoding: copyData, as: UTF8.self) == "local edit")
+
+        let freshRev = entries.first { $0.docid == first.docid }!.rev
+        try Data("v3".utf8).write(to: original)
+        let overwrite = try await api.uploadResolvingConflict(parentDocid: folder, name: "note.txt", existingDocid: first.docid,
+                                                              cachedRev: freshRev, fileURL: original, length: 2)
+        guard case .overwritten(let updated) = overwrite else {
+            Issue.record("expected overwrite")
+            return
+        }
+        #expect(updated.docid == first.docid)
+        let finalData = api.nodes[first.docid]?.data ?? Data()
+        #expect(String(decoding: finalData, as: UTF8.self) == "v3")
+    }
+
+    @Test func conflictNameFormatting() {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let withExt = UploadConflict.name(for: "report.final.pdf", date: date)
+        #expect(withExt.hasPrefix("report.final (conflict "))
+        #expect(withExt.hasSuffix(").pdf"))
+        let noExt = UploadConflict.name(for: "README", date: date)
+        #expect(noExt.hasPrefix("README (conflict "))
+        #expect(noExt.hasSuffix(")"))
+    }
+
+    @Test func transferRecordDecodesLegacyWithoutIdentifier() throws {
+        let legacy = #"{"id":"T1","kind":"download","name":"a.pdf","size":12,"startedAt":100.0,"endedAt":101.0,"ok":true}"#
+        let record = try JSONDecoder().decode(TransferRecord.self, from: Data(legacy.utf8))
+        #expect(record.id == "T1")
+        #expect(record.itemIdentifier == nil)
+        let modern = TransferRecord(id: "T2", kind: .upload, name: "b.pdf", size: 5, itemIdentifier: "gns:B")
+        let encoded = try JSONEncoder().encode(modern)
+        let decoded = try JSONDecoder().decode(TransferRecord.self, from: encoded)
+        #expect(decoded.itemIdentifier == "gns:B")
+    }
+}
