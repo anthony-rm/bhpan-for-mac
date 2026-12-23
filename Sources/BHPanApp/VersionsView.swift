@@ -12,6 +12,7 @@ final class RevisionsModel: ObservableObject {
     @Published var loading = true
     @Published var busyRev: String?
     @Published var message: String?
+    @Published var messageIsError = false
 
     private var docid = ""
 
@@ -24,16 +25,20 @@ final class RevisionsModel: ObservableObject {
 
     func load() async {
         loading = true
+        message = nil
+        messageIsError = false
         defer { loading = false }
         let index = MetadataIndex(fileURL: paths.metadataFile)
         guard let record = await index.record(identifier), !record.docid.isEmpty else {
             message = L10n.t("找不到该项目，请先在 Finder 中打开所在文件夹", "Item not found — open its folder in Finder first")
+            messageIsError = true
             return
         }
         name = record.name
         docid = record.docid
         guard let session = sessionStore.load() else {
             message = L10n.t("未登录", "Signed out")
+            messageIsError = true
             return
         }
         let api = BHPanClient(session: session, store: sessionStore)
@@ -41,6 +46,7 @@ final class RevisionsModel: ObservableObject {
             revisions = try await api.revisions(docid: docid)
         } catch {
             message = error.localizedDescription
+            messageIsError = true
         }
     }
 
@@ -48,15 +54,19 @@ final class RevisionsModel: ObservableObject {
         guard busyRev == nil, !docid.isEmpty, let session = sessionStore.load() else { return }
         busyRev = revision.rev
         message = nil
+        messageIsError = false
         defer { busyRev = nil }
         let api = BHPanClient(session: session, store: sessionStore)
         do {
             _ = try await api.restoreRevision(docid: docid, rev: revision.rev)
             message = L10n.t("已恢复到该版本", "Restored to this version")
-            await load()
             FinderLocation.signalChange(extra: [identifier])
+            if let fresh = try? await api.revisions(docid: docid) {
+                revisions = fresh
+            }
         } catch {
             message = error.localizedDescription
+            messageIsError = true
         }
     }
 }
@@ -65,49 +75,82 @@ struct VersionsView: View {
     @ObservedObject var model: RevisionsModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(model.name)
-                .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if model.loading {
-                ProgressView()
-                    .progressViewStyle(.linear)
+        ZStack {
+            AppBackdrop()
+            VStack(alignment: .leading, spacing: 14) {
+                PageHeader(title: L10n.t("版本历史", "Version History"), subtitle: model.name) {
+                    if !model.revisions.isEmpty {
+                        CountBadge(text: "\(model.revisions.count)")
+                    }
+                }
+                if model.loading && !model.revisions.isEmpty {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                }
+                content
             }
+            .padding(.top, 38)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 540, minHeight: 380)
+        .tint(AppTheme.brand)
+    }
+
+    @ViewBuilder private var content: some View {
+        if model.revisions.isEmpty {
+            Group {
+                if model.loading {
+                    LoadingState(title: L10n.t("正在加载…", "Loading…"))
+                } else if let message = model.message {
+                    EmptyState(systemName: model.messageIsError ? "exclamationmark.triangle" : "clock.arrow.circlepath",
+                               title: message)
+                } else {
+                    EmptyState(systemName: "clock.arrow.circlepath",
+                               title: L10n.t("没有可恢复的历史版本", "No restorable versions"))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .nativeScrollCard(cornerRadius: 16)
+        } else {
             if let message = model.message {
-                Text(message)
-                    .font(.callout)
-                    .foregroundColor(.secondary)
-            }
-            if model.revisions.isEmpty && !model.loading && model.message == nil {
-                Text(L10n.t("没有可恢复的历史版本", "No restorable versions"))
-                    .foregroundColor(.secondary)
+                StatusLine(text: message, isError: model.messageIsError)
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(model.revisions.enumerated()), id: \.offset) { index, revision in
                         row(index: index, revision: revision)
-                        Divider()
+                        if index < model.revisions.count - 1 {
+                            Divider().padding(.leading, 58)
+                        }
                     }
                 }
             }
+            .frame(maxHeight: .infinity)
+            .nativeScrollCard(cornerRadius: 16)
         }
-        .padding(16)
     }
 
     private func row(index: Int, revision: FileRevision) -> some View {
         HStack(spacing: 10) {
             Text("#\(index + 1)")
-                .font(.callout)
-                .foregroundColor(.secondary)
-                .frame(width: 32, alignment: .leading)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 22)
+                .background(Color.primary.opacity(0.05), in: Capsule())
             VStack(alignment: .leading, spacing: 1) {
                 Text(Fmt.dateTime(revision.modified))
-                Text("\(Fmt.bytes(revision.size)) · \(String(revision.rev.prefix(10)))" + (revision.editor.map { " · \($0)" } ?? ""))
+                    .font(.callout.weight(.medium))
+                Text("\(Fmt.bytes(revision.size)) · \(String(revision.rev.prefix(10)))"
+                     + (revision.editor.map { " · \($0)" } ?? ""))
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            Spacer()
+            Spacer(minLength: 8)
             if model.busyRev == revision.rev {
                 ProgressView()
                     .controlSize(.small)
@@ -115,9 +158,12 @@ struct VersionsView: View {
                 Button(L10n.t("恢复", "Restore")) {
                     Task { await model.restore(revision) }
                 }
+                .nativeButton()
+                .controlSize(.small)
                 .disabled(model.busyRev != nil)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
     }
 }

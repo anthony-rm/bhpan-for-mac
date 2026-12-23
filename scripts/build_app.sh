@@ -17,7 +17,7 @@ DIST="${ROOT}/dist"
 APP="${DIST}/BHPan.app"
 APPEX="${APP}/Contents/PlugIns/BHPanFileProvider.appex"
 SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64)
-VERSION="${VERSION:-0.9.3}"
+VERSION="${VERSION:-0.10.0}"
 APP_GROUP="group.com.anthonyrm.bhpan"
 
 fail() { echo "error: $*" >&2; exit 1; }

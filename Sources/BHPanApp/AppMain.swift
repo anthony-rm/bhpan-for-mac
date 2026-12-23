@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import FileProvider
+import SwiftUI
 import BHPanCore
 
 @main
@@ -19,6 +20,79 @@ enum BHPanAppMain {
             let plist = FinderLocation.isEnabled()
             let probed = FinderLocation.probeEnabledBlocking()
             print("plist=\(plist) probe=\(probed.map(String.init) ?? "nil")")
+            return
+        }
+        if CommandLine.arguments.contains("--probe-ui") {
+            _ = NSApplication.shared
+            let model = AppModel()
+            // Detached hosting views evaluate the SwiftUI bodies without showing a window.
+            func probe<V: View>(_ name: String, _ view: V, _ size: CGSize) {
+                let host = NSHostingView(rootView: view)
+                host.frame = NSRect(origin: .zero, size: size)
+                host.layoutSubtreeIfNeeded()
+                print("\(name): \(Int(host.fittingSize.width))x\(Int(host.fittingSize.height)) subviews=\(host.subviews.count)")
+            }
+            model.quota = QuotaInfo(allocated: 200_000_000_000, used: 9_990_000_000)
+            model.cacheStats = CacheStats(records: 128, files: 244, downloadedFiles: 12,
+                                          downloadedBytes: 412_000_000, metadataBytes: 1_200_000)
+            model.diskFree = 123_000_000_000
+            model.diskTotal = 500_000_000_000
+            model.ownedLinks = [OwnedShareLink(id: "a", title: "Course", url: "https://example.invalid/link/a",
+                                               isDir: true, path: "我的文档库/Course",
+                                               allow: ["display", "preview", "download"], password: "ABCD",
+                                               accessedTimes: 3)]
+            model.shareLinks = [ShareLink(id: "b", url: "https://example.invalid/link/b",
+                                          title: "Shared folder", password: "1234")]
+            model.favorites = [FavoriteItem(id: "f", name: "资料", isDir: true)]
+            model.pins = [PinRecord(id: "p", name: "离线课程", docid: "gns://probe/course", isDir: true)]
+            model.offlineFiles = 24
+            model.offlineBytes = 300_000_000
+            model.activity = ActivityState(
+                active: [TransferRecord(kind: .download, name: "lecture.mp4", size: 120_000_000)],
+                recent: [
+                    TransferRecord(kind: .upload, name: "notes.pdf", size: 2_000_000,
+                                   endedAt: Date().timeIntervalSince1970, ok: true),
+                    TransferRecord(kind: .download, name: "slides.pptx", size: 8_000_000,
+                                   endedAt: Date().timeIntervalSince1970, ok: false, itemIdentifier: "probe"),
+                ]
+            )
+            for section in SettingsSection.allCases {
+                model.settingsSection = section
+                probe("settings-\(section.rawValue)", SettingsView(model: model), CGSize(width: 960, height: 680))
+            }
+            for step in 0...2 {
+                model.onboardingStep = step
+                probe("onboarding-\(step)", OnboardingView(model: model), CGSize(width: 620, height: 540))
+            }
+            model.onboardingStep = 1
+            model.showPasswordLogin = true
+            probe("onboarding-password", OnboardingView(model: model), CGSize(width: 620, height: 540))
+            model.searchQuery = "lecture"
+            model.searchResults = [SearchResult(docid: "s1", name: "lecture-01.mp4", isDir: false,
+                                                size: 120_000_000, modified: Date(), parentPath: "gns://lib/Course")]
+            probe("search-results", SearchView(model: model), CGSize(width: 620, height: 480))
+            model.searchResults = []
+            probe("search-empty", SearchView(model: model), CGSize(width: 620, height: 480))
+            let share = ShareModel(identifier: "probe")
+            share.loading = false
+            share.name = "Course materials"
+            share.isDir = true
+            probe("share-form", ShareView(model: share), CGSize(width: 500, height: 440))
+            share.expiryChoice = .custom
+            share.limitVisits = true
+            share.message = "访问次数应为正整数"
+            share.messageIsError = true
+            probe("share-form-full", ShareView(model: share), CGSize(width: 500, height: 440))
+            share.createdLink = OwnedShareLink(id: "a", title: "Course materials", url: "https://example.invalid/link/a",
+                                               isDir: true, password: "ABCD", limitedTimes: 10)
+            probe("share-result", ShareView(model: share), CGSize(width: 500, height: 440))
+            let revisions = RevisionsModel(identifier: "probe")
+            revisions.loading = false
+            revisions.name = "lecture.pdf"
+            probe("versions-empty", VersionsView(model: revisions), CGSize(width: 620, height: 480))
+            revisions.revisions = [FileRevision(rev: "abcdef1234567890", name: "lecture.pdf", size: 2_400_000,
+                                                modified: Date(), editor: "73246201")]
+            probe("versions-list", VersionsView(model: revisions), CGSize(width: 620, height: 480))
             return
         }
         if CommandLine.arguments.contains("--probe-menu") {

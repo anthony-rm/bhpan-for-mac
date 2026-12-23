@@ -1,18 +1,44 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.9.3)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.10.0)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.9.3 (permissions column + editing in share links).
+2. `git log --oneline -5` → HEAD: v0.10.0 (Liquid Glass UI/UX redesign).
 3. `./scripts/verify.sh` (98 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.9.3.zip`.
+   `dist/BHPan-0.10.0.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
-   `--probe-write <path> <text>`, `--probe-menu`.
+   `--probe-write <path> <text>`, `--probe-menu`, `--probe-ui` (builds every screen
+   detached with fake data, no window ordered).
    (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
    AGENTS.md timed out earlier, do not retry without consent.)
+
+## v0.10.0 notes
+
+- New `NativeControls.swift` (Keepers/Shrinkers guarded Liquid Glass controls: `.glass`
+  buttons, `.glassEffect` cards/pills/bars, pre-26 material/bordered fallback, macOS 13
+  floor), `Theme.swift` (brand blue gradient backdrop, app-icon tile, page headers,
+  status pills, quota bar, stat tiles, loading/empty/status lines).
+- Settings is now a sidebar dashboard: Overview (account + quota bar, Finder status card,
+  storage tiles + clear cache), Transfers (active + recent), Sharing (`SharingPanels.swift`:
+  own-links create form, table, inline editor + shared-link subscriptions), Offline &
+  Favorites, Advanced (mirror, language, version/session). `AppModel.settingsSection`
+  holds the tab (no `@State` under CLT).
+- Onboarding: progress capsules, app-icon hero + library preview card, browser/password
+  glass card, numbered System Settings steps, Back from login, disabled Open Finder/Done
+  styling. Share: glass form/result cards, copy confirmation, centered loading/result
+  states, return submits. Search: clear button, result count pill, empty/error cards.
+  Versions: subtitle file name, restore status line + error flag, list/empty cards.
+- Windows: transparent hidden titlebar + full-size content + draggable background via
+  `AppDelegate.makeWindow`; menu items get SF Symbol icons and Settings gets ⌘,.
+- Fixed notification titles that rendered a literal `\(noun)` (double-escaped
+  interpolations in AppModel); added `linkMessageIsError`, `searchMessageIsError`,
+  `copiedOwnLinkID` for honest status feedback.
+- Verified headless: `./scripts/verify.sh` 98 tests green; `./scripts/build_app.sh`
+  builds 0.10.0; `BHPAN_HOME=<tmp> .build/debug/BHPanApp --probe-ui` renders all 16
+  screen states without windows. Visual check in a running app not done (no consent).
 
 ## v0.9.0 notes
 

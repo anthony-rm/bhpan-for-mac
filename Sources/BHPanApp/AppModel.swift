@@ -34,6 +34,8 @@ final class AppModel: ObservableObject {
     @Published var linkPasswordInput = ""
     @Published var linkBusy = false
     @Published var linkMessage: String?
+    @Published var linkMessageIsError = false
+    @Published var copiedOwnLinkID: String?
     @Published var importBusyLinkID: String?
     @Published var ownedLinks: [OwnedShareLink] = []
     @Published var ownLinkPath = ""
@@ -60,6 +62,8 @@ final class AppModel: ObservableObject {
     @Published var searchResults: [SearchResult] = []
     @Published var searchBusy = false
     @Published var searchMessage: String?
+    @Published var searchMessageIsError = false
+    @Published var settingsSection: SettingsSection = .overview
     @Published var cacheClearMessage: String?
     @Published var cancellingTransferIDs: Set<String> = []
 
@@ -228,7 +232,7 @@ final class AppModel: ObservableObject {
             let content = UNMutableNotificationContent()
             let ok = record.ok == true
             let noun = record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
-            content.title = ok ? L10n.t("\\(noun)完成", "\\(noun) complete") : L10n.t("\\(noun)失败", "\\(noun) failed")
+            content.title = ok ? L10n.t("\(noun)完成", "\(noun) complete") : L10n.t("\(noun)失败", "\(noun) failed")
             content.body = record.name
             let request = UNNotificationRequest(identifier: record.id, content: content, trigger: nil)
             center.add(request)
@@ -485,26 +489,31 @@ final class AppModel: ObservableObject {
     func addShareLink() async {
         let raw = linkInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty, !linkBusy else { return }
+        linkMessage = nil
+        linkMessageIsError = false
         guard let linkID = ShareLinkClient.linkID(from: raw) else {
             linkMessage = L10n.t("链接格式不正确", "That is not a share link")
+            linkMessageIsError = true
             return
         }
         linkBusy = true
-        linkMessage = nil
         defer { linkBusy = false }
         do {
             let info = try await shareLinkClient.info(linkID: linkID)
             if info.isExpired() {
                 linkMessage = L10n.t("链接已过期", "This link has expired")
+                linkMessageIsError = true
                 return
             }
             if info.verifyMobile {
                 linkMessage = L10n.t("该链接需要手机验证，暂不支持", "This link needs phone verification")
+                linkMessageIsError = true
                 return
             }
             let password = linkPasswordInput.isEmpty ? nil : linkPasswordInput
             if info.passwordRequired && password == nil {
                 linkMessage = L10n.t("该链接需要提取码", "This link needs an extraction code")
+                linkMessageIsError = true
                 return
             }
             let title = info.title?.isEmpty == false ? info.title! : linkID
@@ -515,6 +524,7 @@ final class AppModel: ObservableObject {
             linkPasswordInput = ""
             FinderLocation.signalChange()
         } catch let error as ShareLinkError {
+            linkMessageIsError = true
             switch error {
             case .passwordRequired: linkMessage = L10n.t("该链接需要提取码", "This link needs an extraction code")
             case .wrongPassword: linkMessage = L10n.t("提取码不正确", "Wrong extraction code")
@@ -525,15 +535,19 @@ final class AppModel: ObservableObject {
             }
         } catch {
             linkMessage = error.localizedDescription
+            linkMessageIsError = true
         }
     }
 
     func removeShareLink(_ linkID: String) {
         do {
+            linkMessage = nil
+            linkMessageIsError = false
             shareLinks = try shareLinkStore.remove(id: linkID)
             FinderLocation.signalChange()
         } catch {
             linkMessage = error.localizedDescription
+            linkMessageIsError = true
         }
     }
 
@@ -541,6 +555,7 @@ final class AppModel: ObservableObject {
         guard importBusyLinkID == nil, let session else { return }
         importBusyLinkID = link.id
         linkMessage = nil
+        linkMessageIsError = false
         defer { importBusyLinkID = nil }
         do {
             let api = client ?? BHPanClient(session: session, store: sessionStore)
@@ -548,6 +563,7 @@ final class AppModel: ObservableObject {
             let libraries = try await api.allLibraries()
             guard let personal = libraries.first(where: { $0.category == .personal }) ?? libraries.first else {
                 linkMessage = L10n.t("未找到文档库", "No library found")
+                linkMessageIsError = true
                 return
             }
             _ = try await ShareLinkImporter.importLink(link, linkClient: shareLinkClient, api: api,
@@ -556,6 +572,7 @@ final class AppModel: ObservableObject {
             FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
         } catch {
             linkMessage = error.localizedDescription
+            linkMessageIsError = true
         }
     }
 
@@ -731,6 +748,17 @@ final class AppModel: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    func copyOwnLink(_ link: OwnedShareLink) {
+        copyText(link.url)
+        copiedOwnLinkID = link.id
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if self?.copiedOwnLinkID == link.id {
+                self?.copiedOwnLinkID = nil
+            }
+        }
+    }
+
     func removeFavorite(_ item: FavoriteItem) {
         favorites = (try? favoriteStore.remove(id: item.id)) ?? favorites.filter { $0.id != item.id }
     }
@@ -814,11 +842,12 @@ final class AppModel: ObservableObject {
     func runSearch() async {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, let session, !searchBusy else {
-            if query.isEmpty { searchResults = []; searchMessage = nil }
+            if query.isEmpty { searchResults = []; searchMessage = nil; searchMessageIsError = false }
             return
         }
         searchBusy = true
         searchMessage = nil
+        searchMessageIsError = false
         defer { searchBusy = false }
         let api = client ?? BHPanClient(session: session, store: sessionStore)
         client = api
@@ -828,6 +857,7 @@ final class AppModel: ObservableObject {
         } catch {
             searchResults = []
             searchMessage = error.localizedDescription
+            searchMessageIsError = true
         }
     }
 

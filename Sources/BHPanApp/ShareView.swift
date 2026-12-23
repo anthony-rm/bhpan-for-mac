@@ -40,6 +40,7 @@ final class ShareModel: ObservableObject {
     @Published var message: String?
     @Published var messageIsError = false
     @Published var createdLink: OwnedShareLink?
+    @Published var copied = false
 
     var onClose: (() -> Void)?
     var onCreated: ((OwnedShareLink) -> Void)?
@@ -134,6 +135,7 @@ final class ShareModel: ObservableObject {
                                                      allow: allow, limitedTimes: limited)
             _ = try? OwnedLinkStore(paths: paths).add(link)
             createdLink = link
+            copied = false
             onCreated?(link)
         } catch {
             message = error.localizedDescription
@@ -145,201 +147,250 @@ final class ShareModel: ObservableObject {
         guard let url = createdLink?.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
+        copied = true
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            self?.copied = false
+        }
     }
 }
 
 struct ShareView: View {
     @ObservedObject var model: ShareModel
 
+    private var isForm: Bool {
+        !model.loading && model.createdLink == nil && !(model.messageIsError && model.name.isEmpty)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if model.loading {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(L10n.t("正在加载…", "Loading…"))
-                        .foregroundColor(.secondary)
+        ZStack {
+            AppBackdrop()
+            Group {
+                if model.loading {
+                    loadingView
+                } else if let link = model.createdLink {
+                    resultView(link)
+                } else if model.messageIsError && model.name.isEmpty {
+                    errorOnlyView
+                } else {
+                    formView
                 }
-            } else if let link = model.createdLink {
-                resultView(link)
-            } else if model.messageIsError && model.name.isEmpty {
-                errorOnlyView
-            } else {
-                formView
             }
+            .frame(width: 420, alignment: .leading)
+            .padding(.top, isForm ? 38 : 0)
+            .padding(.bottom, isForm ? 22 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isForm ? .top : .center)
         }
-        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tint(AppTheme.brand)
+    }
+
+    private var loadingView: some View {
+        LoadingState(title: L10n.t("正在加载…", "Loading…"))
     }
 
     private var errorOnlyView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
+                    .font(.title3)
+                    .foregroundStyle(AppTheme.warn)
                 Text(model.message ?? "")
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
-                Button(L10n.t("关闭", "Close")) { model.onClose?() }
-                    .keyboardShortcut(.defaultAction)
+                Button(L10n.t("关闭", "Close")) {
+                    model.onClose?()
+                }
+                .nativeProminentButton()
+                .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 380)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nativeGlassCard(cornerRadius: 16)
     }
 
     private var formView: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: model.isDir ? "folder.fill" : "doc.fill")
-                    .font(.title2)
-                    .foregroundColor(.accentColor)
-                VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 12) {
+                IconTile(systemName: model.isDir ? "folder.fill" : "doc.fill", tint: AppTheme.brand, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(model.name)
                         .font(.headline)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(model.isDir ? L10n.t("文件夹", "Folder") : L10n.t("文件", "File"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
 
-            Divider()
-
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(L10n.t("标题", "Title"))
-                    .frame(width: 72, alignment: .leading)
-                    .foregroundColor(.secondary)
-                TextField("", text: $model.title)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            HStack(alignment: .center, spacing: 10) {
-                Text(L10n.t("到期", "Expires"))
-                    .frame(width: 72, alignment: .leading)
-                    .foregroundColor(.secondary)
-                VStack(alignment: .leading, spacing: 8) {
-                    Picker("", selection: $model.expiryChoice) {
-                        ForEach(ShareModel.ExpiryChoice.allCases) { choice in
-                            Text(choice.label).tag(choice)
+            VStack(alignment: .leading, spacing: 12) {
+                labeledRow(L10n.t("标题", "Title")) {
+                    TextField("", text: $model.title)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await model.create() } }
+                }
+                labeledRow(L10n.t("到期", "Expires")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("", selection: $model.expiryChoice) {
+                            ForEach(ShareModel.ExpiryChoice.allCases) { choice in
+                                Text(choice.label).tag(choice)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        if model.expiryChoice == .custom {
+                            DatePicker("", selection: $model.customExpiry, in: Date()..., displayedComponents: .date)
+                                .labelsHidden()
+                                .datePickerStyle(.compact)
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    if model.expiryChoice == .custom {
-                        DatePicker("", selection: $model.customExpiry, in: Date()..., displayedComponents: .date)
-                            .labelsHidden()
-                            .datePickerStyle(.compact)
+                }
+                labeledRow(L10n.t("提取码", "Code")) {
+                    HStack(spacing: 8) {
+                        TextField(L10n.t("提取码（可选）", "Code (optional)"), text: $model.password)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { Task { await model.create() } }
+                        Button(L10n.t("随机", "Random")) {
+                            model.generatePassword()
+                        }
+                        .nativeButton()
+                    }
+                }
+                labeledRow(L10n.t("权限", "Permissions")) {
+                    HStack(spacing: 14) {
+                        Toggle(L10n.t("预览", "Preview"), isOn: $model.allowPreview)
+                            .toggleStyle(.checkbox)
+                        Toggle(L10n.t("下载", "Download"), isOn: $model.allowDownload)
+                            .toggleStyle(.checkbox)
+                        if model.isDir {
+                            Toggle(L10n.t("上传", "Upload"), isOn: $model.allowUpload)
+                                .toggleStyle(.checkbox)
+                                .help(L10n.t("匿名访问者可以上传文件到该文件夹", "Anonymous visitors can upload files to this folder"))
+                        }
+                    }
+                }
+                labeledRow(L10n.t("访问次数", "Visits")) {
+                    HStack(spacing: 8) {
+                        Toggle(L10n.t("限制访问次数", "Limit visits"), isOn: $model.limitVisits)
+                            .toggleStyle(.checkbox)
+                        if model.limitVisits {
+                            TextField("10", text: $model.maxVisits)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 64)
+                                .onSubmit { Task { await model.create() } }
+                            Text(L10n.t("次", "times"))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
-
-            HStack(alignment: .center, spacing: 10) {
-                Text(L10n.t("提取码", "Code"))
-                    .frame(width: 72, alignment: .leading)
-                    .foregroundColor(.secondary)
-                TextField(L10n.t("提取码（可选）", "Code (optional)"), text: $model.password)
-                    .textFieldStyle(.roundedBorder)
-                Button(L10n.t("随机", "Random")) {
-                    model.generatePassword()
-                }
-            }
-
-            HStack(alignment: .center, spacing: 10) {
-                Text(L10n.t("权限", "Permissions"))
-                    .frame(width: 72, alignment: .leading)
-                    .foregroundColor(.secondary)
-                Toggle(L10n.t("预览", "Preview"), isOn: $model.allowPreview)
-                Toggle(L10n.t("下载", "Download"), isOn: $model.allowDownload)
-                if model.isDir {
-                    Toggle(L10n.t("上传", "Upload"), isOn: $model.allowUpload)
-                        .help(L10n.t("匿名访问者可以上传文件到该文件夹", "Anonymous visitors can upload files to this folder"))
-                }
-            }
-
-            HStack(alignment: .center, spacing: 10) {
-                Text(L10n.t("访问次数", "Visits"))
-                    .frame(width: 72, alignment: .leading)
-                    .foregroundColor(.secondary)
-                Toggle(L10n.t("限制访问次数", "Limit visits"), isOn: $model.limitVisits)
-                if model.limitVisits {
-                    TextField("10", text: $model.maxVisits)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 64)
-                    Text(L10n.t("次", "times"))
-                        .foregroundColor(.secondary)
-                }
-            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nativeGlassCard(cornerRadius: 16)
 
             if let message = model.message {
-                Text(message)
-                    .font(.callout)
-                    .foregroundColor(model.messageIsError ? .red : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                StatusLine(text: message, isError: model.messageIsError)
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Spacer()
                 Button(L10n.t("取消", "Cancel")) {
                     model.onClose?()
                 }
+                .nativeButton()
                 Button(L10n.t("创建", "Create")) {
                     Task { await model.create() }
                 }
+                .nativeProminentButton()
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.busy || model.name.isEmpty)
             }
         }
-        .frame(width: 430)
+    }
+
+    private func labeledRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .foregroundStyle(.secondary)
+                .frame(width: 62, alignment: .leading)
+            content()
+        }
     }
 
     private func resultView(_ link: OwnedShareLink) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(.green)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                IconTile(systemName: "checkmark", tint: AppTheme.good, size: 38)
                 Text(L10n.t("已创建分享链接", "Share link created"))
                     .font(.headline)
             }
-            Text(link.title.isEmpty ? model.name : link.title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(link.title.isEmpty ? model.name : link.title)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Text(link.url)
                     .font(.callout)
                     .textSelection(.enabled)
                     .lineLimit(2)
-                Spacer()
+                HStack(spacing: 6) {
+                    if let expires = link.expiresDate {
+                        ResultPill(systemName: "calendar", text: L10n.t("到期 ", "Expires ") + Fmt.date(expires))
+                    } else {
+                        ResultPill(systemName: "infinity", text: L10n.t("永久有效", "Permanent"))
+                    }
+                    if let code = link.password, !code.isEmpty {
+                        ResultPill(systemName: "lock.fill", text: L10n.t("提取码：", "Code: ") + code)
+                    }
+                    if let limit = link.limitedTimes, limit > 0 {
+                        ResultPill(systemName: "number", text: L10n.t("限 \(limit) 次访问", "Limited to \(limit) visits"))
+                    }
+                }
             }
-            VStack(alignment: .leading, spacing: 3) {
-                if let expires = link.expiresDate {
-                    Text(L10n.t("到期 ", "Expires ") + Fmt.date(expires))
-                } else {
-                    Text(L10n.t("永久有效", "Permanent"))
-                }
-                if let code = link.password, !code.isEmpty {
-                    Text(L10n.t("提取码：", "Code: ") + code)
-                }
-                if let limit = link.limitedTimes, limit > 0 {
-                    Text(L10n.t("限 \(limit) 次访问", "Limited to \(limit) visits"))
-                }
-            }
-            .font(.caption)
-            .foregroundColor(.secondary)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nativeGlassCard(cornerRadius: 16)
+
             HStack(spacing: 8) {
-                Button(L10n.t("复制链接", "Copy Link")) {
+                Button(model.copied ? L10n.t("已复制", "Copied") : L10n.t("复制链接", "Copy Link")) {
                     model.copyLink()
                 }
+                .nativeProminentButton()
                 Button(L10n.t("在网页中打开", "Open in Web")) {
                     if let url = URL(string: link.url) { NSWorkspace.shared.open(url) }
                 }
+                .nativeButton()
                 Spacer()
                 Button(L10n.t("完成", "Done")) {
                     model.onClose?()
                 }
+                .nativeButton()
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 430)
+    }
+}
+
+private struct ResultPill: View {
+    let systemName: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: systemName)
+                .font(.caption2)
+            Text(text)
+                .font(.caption)
+                .lineLimit(1)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.06), in: Capsule())
     }
 }

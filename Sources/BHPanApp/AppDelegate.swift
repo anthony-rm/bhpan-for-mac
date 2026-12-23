@@ -145,21 +145,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         menu.addItem(.separator())
         if model.session == nil {
-            menu.addItem(item(L10n.t("登录…", "Sign in…"), #selector(showLogin)))
+            menu.addItem(item(L10n.t("登录…", "Sign in…"), #selector(showLogin), symbol: "person.crop.circle"))
             menu.addItem(.separator())
         } else {
-            menu.addItem(item(L10n.t("在 Finder 中打开", "Open in Finder"), #selector(openFinder)))
-            menu.addItem(item(L10n.t("搜索…", "Search…"), #selector(showSearch)))
-            menu.addItem(item(L10n.t("上传文件夹…", "Upload Folder…"), #selector(uploadFolder)))
-            menu.addItem(item(L10n.t("刷新 Finder", "Refresh Finder"), #selector(refreshFinder)))
+            menu.addItem(item(L10n.t("在 Finder 中打开", "Open in Finder"), #selector(openFinder), symbol: "folder"))
+            menu.addItem(item(L10n.t("搜索…", "Search…"), #selector(showSearch), symbol: "magnifyingglass"))
+            menu.addItem(item(L10n.t("上传文件夹…", "Upload Folder…"), #selector(uploadFolder), symbol: "arrow.up.circle"))
+            menu.addItem(item(L10n.t("刷新 Finder", "Refresh Finder"), #selector(refreshFinder), symbol: "arrow.clockwise"))
             if !model.domainEnabled {
-                menu.addItem(item(L10n.t("在系统设置中启用…", "Enable in System Settings…"), #selector(openExtensionsSettings)))
+                menu.addItem(item(L10n.t("在系统设置中启用…", "Enable in System Settings…"),
+                                  #selector(openExtensionsSettings), symbol: "gearshape"))
             }
             menu.addItem(.separator())
-            menu.addItem(item(L10n.t("设置…", "Settings…"), #selector(showSettings)))
+            let settings = item(L10n.t("设置…", "Settings…"), #selector(showSettings), symbol: "gearshape")
+            settings.keyEquivalent = ","
+            menu.addItem(settings)
             menu.addItem(.separator())
         }
-        let quit = item(L10n.t("退出 bhpan", "Quit bhpan"), #selector(quitApp))
+        let quit = item(L10n.t("退出 bhpan", "Quit bhpan"), #selector(quitApp), symbol: "power")
         quit.keyEquivalent = "q"
         menu.addItem(quit)
     }
@@ -168,9 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         NSApp.terminate(nil)
     }
 
-    private func item(_ title: String, _ action: Selector) -> NSMenuItem {
+    private func item(_ title: String, _ action: Selector, symbol: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
+        if let symbol {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        }
         return item
     }
 
@@ -200,14 +206,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         model.chooseAndUploadFolder()
     }
 
+    /// One chrome for every window: transparent titlebar over the glass backdrop,
+    /// full-size content, draggable background, centered on first show.
+    private func makeWindow(title: String, size: NSSize, minSize: NSSize? = nil, resizable: Bool = true) -> NSWindow {
+        var style: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView]
+        if resizable { style.insert(.resizable) }
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: style,
+                              backing: .buffered,
+                              defer: false)
+        window.title = title
+        window.isReleasedWhenClosed = false
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = .windowBackgroundColor
+        window.minSize = minSize ?? size
+        window.center()
+        return window
+    }
+
     @objc private func showSearch() {
         if searchWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 420),
-                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            window.title = L10n.t("搜索", "Search")
-            window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: 460, height: 320)
-            window.center()
+            let window = makeWindow(title: L10n.t("搜索", "Search"),
+                                    size: NSSize(width: 620, height: 480),
+                                    minSize: NSSize(width: 540, height: 380))
             window.contentView = NSHostingView(rootView: SearchView(model: model))
             searchWindow = window
         }
@@ -218,11 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private func showVersions(_ identifier: String) {
         let model = RevisionsModel(identifier: identifier)
         if versionsWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
-                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: 460, height: 300)
-            window.center()
+            let window = makeWindow(title: L10n.t("版本历史", "Version History"),
+                                    size: NSSize(width: 620, height: 480),
+                                    minSize: NSSize(width: 540, height: 380))
             versionsWindow = window
         }
         versionsWindow?.title = L10n.t("版本历史", "Version History")
@@ -239,10 +261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             Task { await self.model.refreshOwnLinks() }
         }
         if shareWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 440),
-                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.center()
+            let window = makeWindow(title: L10n.t("分享", "Share"),
+                                    size: NSSize(width: 500, height: 440),
+                                    resizable: false)
             shareWindow = window
         }
         shareWindow?.title = L10n.t("分享", "Share")
@@ -267,12 +288,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             return
         }
         if settingsWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 580),
-                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            window.title = "bhpan"
-            window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: 640, height: 500)
-            window.center()
+            let window = makeWindow(title: "bhpan",
+                                    size: NSSize(width: 960, height: 680),
+                                    minSize: NSSize(width: 900, height: 620))
             window.contentView = NSHostingView(rootView: SettingsView(model: model))
             settingsWindow = window
         }
@@ -282,11 +300,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private func showOnboarding() {
         if onboardingWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 480),
-                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = "bhpan"
-            window.isReleasedWhenClosed = false
-            window.center()
+            let window = makeWindow(title: "bhpan",
+                                    size: NSSize(width: 620, height: 540),
+                                    resizable: false)
             window.contentView = NSHostingView(rootView: OnboardingView(model: model))
             onboardingWindow = window
         }

@@ -5,44 +5,94 @@ struct SearchView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                TextField(L10n.t("搜索云盘", "Search drive"), text: $model.searchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { Task { await model.runSearch() } }
-                Button(L10n.t("搜索", "Search")) {
-                    Task { await model.runSearch() }
+        ZStack {
+            AppBackdrop()
+            VStack(alignment: .leading, spacing: 14) {
+                PageHeader(title: L10n.t("搜索", "Search")) {
+                    if !model.searchResults.isEmpty {
+                        CountBadge(text: L10n.t("\(model.searchResults.count) 个结果",
+                                                 "\(model.searchResults.count) results"))
+                    }
                 }
-                .disabled(model.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty || model.searchBusy)
+                HStack(spacing: 8) {
+                    TextField(L10n.t("搜索云盘", "Search drive"), text: $model.searchQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.large)
+                        .onSubmit { Task { await model.runSearch() } }
+                    if !model.searchQuery.isEmpty {
+                        Button {
+                            model.searchQuery = ""
+                            model.searchResults = []
+                            model.searchMessage = nil
+                            model.searchMessageIsError = false
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 15))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tertiary)
+                        .help(L10n.t("清除", "Clear"))
+                    }
+                    Button(L10n.t("搜索", "Search")) {
+                        Task { await model.runSearch() }
+                    }
+                    .nativeProminentButton()
+                    .disabled(model.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty || model.searchBusy)
+                }
+                if model.searchBusy && !model.searchResults.isEmpty {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                }
+                resultsArea
             }
-            if model.searchBusy {
-                ProgressView()
-                    .progressViewStyle(.linear)
+            .padding(.top, 38)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 540, minHeight: 380)
+        .tint(AppTheme.brand)
+    }
+
+    @ViewBuilder private var resultsArea: some View {
+        if model.searchResults.isEmpty {
+            Group {
+                if model.searchBusy {
+                    LoadingState(title: L10n.t("正在搜索…", "Searching…"))
+                } else if let message = model.searchMessage {
+                    EmptyState(systemName: model.searchMessageIsError ? "exclamationmark.triangle" : "magnifyingglass",
+                               title: message)
+                } else {
+                    EmptyState(systemName: "magnifyingglass",
+                               title: L10n.t("输入关键词搜索云盘", "Type a keyword to search your drive"))
+                }
             }
-            if let message = model.searchMessage {
-                Text(message)
-                    .font(.callout)
-                    .foregroundColor(.secondary)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .nativeScrollCard(cornerRadius: 16)
+        } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(model.searchResults.enumerated()), id: \.offset) { _, result in
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(model.searchResults.enumerated()), id: \.offset) { index, result in
                         resultRow(result)
-                        Divider()
+                        if index < model.searchResults.count - 1 {
+                            Divider().padding(.leading, 42)
+                        }
                     }
                 }
             }
+            .frame(maxHeight: .infinity)
+            .nativeScrollCard(cornerRadius: 16)
         }
-        .padding(16)
     }
 
     private func resultRow(_ result: SearchResult) -> some View {
         Button {
             model.openSearchResult(result)
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: result.isDir ? "folder" : "doc")
-                    .foregroundColor(.secondary)
+            HStack(spacing: 9) {
+                Image(systemName: result.isDir ? "folder.fill" : "doc.fill")
+                    .foregroundStyle(AppTheme.brand)
+                    .frame(width: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(result.name)
                         .lineLimit(1)
@@ -50,19 +100,22 @@ struct SearchView: View {
                     if let parent = result.parentPath, !parent.isEmpty {
                         Text(parent.replacingOccurrences(of: "gns://", with: ""))
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Text(result.isDir ? "—" : Fmt.bytes(result.size))
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
             .contentShape(Rectangle())
-            .padding(.vertical, 5)
         }
         .buttonStyle(.plain)
+        .help(L10n.t("在网页中打开", "Open in Web"))
     }
 }

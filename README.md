@@ -19,6 +19,7 @@ A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDri
 - **Version history**: Finder action **版本历史** opens the app window listing server revisions with one-click Restore; `bhpan revisions <path>` and `bhpan restore <path> <n|rev>` do the same from the terminal (subject to the server's version-retention policy).
 - **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → enable the Finder location, with exact step-by-step instructions for the System Settings switch.
 - **Live dashboard** (updates every second, no restart): Finder-location enabled state, drive quota (used / allocated from `/quota/user`), current downloads/uploads and the last transfers, downloaded files & bytes on disk, metadata cache size, disk free space, session expiry, version, offline list (count/size, Show, Remove Offline) and **清理已下载缓存 / Clear Downloaded Cache** (evicts non-pinned cached files).
+- **Liquid Glass dashboard (macOS 26+, material/bordered fallback to 13)**: Settings is a sidebar workspace (Overview, Transfers, Sharing, Offline & Favorites, Advanced) with glass cards, a quota bar, live error/success status lines, copy confirmation for share links, inline share editing, search clearing and empty states; every window uses transparent chrome with content under the titlebar, and the menu bar opens Settings with ⌘, .
 - **Optional local mirror** (off by default): two-way folder sync with conflict copies and baseline-safe deletions (the original engine; available in Settings and through `bhpan sync`).
 - **Shared links** (read-only): save 外链 links (e.g. `https://bhpan.buaa.edu.cn/link/…`) in Settings — paste the URL, plus the extraction code if one is required. Saved links appear under **共享链接** at the location root and can be browsed and downloaded without the owner's login; each subscription row offers **保存到我的网盘 / Save to My Drive** (downloads the link tree and uploads it into the personal library as a uniquely named folder); `bhpan link <url>` inspects, downloads or saves from a link in the terminal.
 - **CLI** sharing the login: `bhpan ls`, `download`, `upload` (files or folders), `mkdir`, `mv`, `link`, `share`, `search`, `url`, `revisions`, `restore`, `fav`, `pins`, `rm`, `sync`, `status`, `whoami`.
@@ -81,7 +82,7 @@ Mirror sync (optional, off by default) keeps the original conflict-copy behaviou
 
 ```bash
 ./scripts/verify.sh            # module boundaries + swift build + swift test (98 tests)
-./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.9.3.zip
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.10.0.zip
 ./scripts/build_app.sh --launch
 ```
 

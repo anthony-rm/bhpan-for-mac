@@ -604,6 +604,28 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
 
+## v0.10.0 — Liquid Glass UI/UX redesign (2026-12-23)
+
+- Added `NativeControls.swift` (guard-wrapped `.glass`/`.glassEffect` controls with
+  material/bordered fallback so older SDKs/CI still compile) and `Theme.swift`
+  (blue gradient backdrop, icon tiles, page headers, quota bar, stat tiles, status/empty/
+  loading views). All windows use hidden transparent titlebar + full-size content +
+  background drag (`AppDelegate.makeWindow`).
+- Settings rewritten as a sidebar dashboard (`SettingsSection`: overview, transfers,
+  sharing, offline, advanced): account quota bar, Finder status, storage tiles, transfer
+  rows, sharing panels (`SharingPanels.swift`), offline/favorites lists, mirror/language/
+  about cards. Onboarding got progress dots, hero card, numbered steps, error/success
+  status lines, Back from login; Share/Search/Versions restyled with centered state cards,
+  copy confirmation, clear button, icons and return-key submits. Menu bar items got SF
+  Symbols, Settings ⌘,.
+- Fixed pre-existing double-escaped notification title interpolations in
+  `AppModel.postTransferNotification` (previously literal `\(noun)`).
+- Headless check: `BHPAN_HOME=<tmp> .build/debug/BHPanApp --probe-ui` evaluated all
+  screens (settings 5 tabs, onboarding 4 states, search 2, share 3, versions 2) without
+  ordering a window: exit 0, 10–34 subviews each. `./scripts/verify.sh` 98 tests green;
+  `./scripts/build_app.sh` built 0.10.0 (arm64+x86_64). Live visual check not performed
+  (needs user consent; `--probe-ui` is the standalone check).
+
 ## v0.9.3 — show and edit permissions on shared links (2026-12-23)
 
 - `OwnedShareLink` stores `allow` parsed from the server list (`link_configs.allow`),
