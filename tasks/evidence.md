@@ -541,3 +541,14 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   date for existing file was already exact (`stat` m=Oct 20 22:12:34 2026). 95 tests in
   5 suites; build 0.7.4. Note: Finder's "Date Added" is local enrollment time by design;
   file-level created dates propagate on the next folder enumeration (refresh/reopen).
+
+## v0.7.5 — app/FileProvider location icon (2026-12-23)
+
+- Added a generated 1024 px icon (blue gradient rounded square + white cloud) built by
+  `scripts/make_icon.swift` into `Resources/AppIcon.icns` (iconset via sips/iconutil).
+  `build_app.sh` copies it into `BHPan.app/Contents/Resources` and the appex Resources and
+  adds `CFBundleIconFile=AppIcon` to both Info.plists. Finder's Locations/sidebar entry
+  for a FileProvider domain uses the containing app's bundle icon (NSFileProviderDomain
+  has no icon API in the SDK); verification: icns present in both bundles, plists report
+  `CFBundleIconFile`, strict codesign passes, 95 tests in 5 suites. Visual Finder refresh
+  not checked headlessly; restarting the app / Finder picks it up.

@@ -1,19 +1,25 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.7.4)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.7.5)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.7.4 (server creation/modification timestamps for
-   files, folders and library records; v0.7.3 removed the Libraries picker).
+2. `git log --oneline -5` → HEAD: v0.7.5 (custom app icon for the Finder location /
+   app; on top of v0.7.4 timestamps and v0.7.3 picker removal).
 3. `./scripts/verify.sh` (95 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.7.4.zip`.
+   `dist/BHPan-0.7.5.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
    `--probe-write <path> <text>`, `--probe-menu`.
    (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
    AGENTS.md timed out earlier, do not retry without consent.)
+
+## v0.7.5 notes
+
+- Icon: Resources/AppIcon.icns (regenerate with scripts/make_icon.swift + sips/iconutil),
+  copied into app and appex Resources, CFBundleIconFile=AppIcon in both Info.plists.
+  Restart Finder (or app) if the sidebar keeps the cached generic icon.
 
 ## v0.7.4 notes
 

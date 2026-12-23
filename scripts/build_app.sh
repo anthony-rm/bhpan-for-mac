@@ -17,7 +17,7 @@ DIST="${ROOT}/dist"
 APP="${DIST}/BHPan.app"
 APPEX="${APP}/Contents/PlugIns/BHPanFileProvider.appex"
 SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64)
-VERSION="${VERSION:-0.7.4}"
+VERSION="${VERSION:-0.7.5}"
 APP_GROUP="group.com.anthonyrm.bhpan"
 
 fail() { echo "error: $*" >&2; exit 1; }
@@ -60,6 +60,8 @@ mkdir -p "${APPEX}/Contents/MacOS" "${APPEX}/Contents/Resources/en.lproj" "${APP
 cp "${APP_BIN}" "${APP}/Contents/MacOS/BHPanApp"
 cp "${CLI_BIN}" "${APP}/Contents/MacOS/bhpan"
 cp "${EXT_BIN}" "${APPEX}/Contents/MacOS/BHPanFileProvider"
+cp "${ROOT}/Resources/AppIcon.icns" "${APP}/Contents/Resources/AppIcon.icns"
+cp "${ROOT}/Resources/AppIcon.icns" "${APPEX}/Contents/Resources/AppIcon.icns"
 
 cat > "${APP}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -70,6 +72,7 @@ cat > "${APP}/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.anthonyrm.bhpan</string>
   <key>CFBundleName</key><string>bhpan</string>
   <key>CFBundleDisplayName</key><string>bhpan</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>1</string>
@@ -92,6 +95,7 @@ cat > "${APPEX}/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.anthonyrm.bhpan.fileprovider</string>
   <key>CFBundleName</key><string>BHPanFileProvider</string>
   <key>CFBundleDisplayName</key><string>bhpan</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>1</string>
