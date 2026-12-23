@@ -2,6 +2,8 @@
 
 **北航云盘 as a native Finder location — on demand, with cloud-only placeholders, working sync, and a CLI.**
 
+非官方、免费开源的 macOS 原生北航云盘客户端：菜单栏应用 + 访达位置 **北航云盘**（FileProvider）+ `bhpan` 命令行。浏览器统一身份认证登录，文件按需下载、可离线固定；在访达中即可上传、重命名、移动、删除、分享与查看版本历史。零第三方依赖，macOS 13+。
+
 An unofficial, free, open-source macOS client for Beihang University's 北航云盘 (`bhpan.buaa.edu.cn`, AnyShare 7): a menu-bar app, a Finder FileProvider location (**北航云盘**), and a `bhpan` CLI. Sign in with BUAA SSO in your browser and your cloud appears under **Locations** in Finder. Files stay in the cloud until you open them or click **Download Now**; edits upload back; new files and folders are created on the server; deletions sync. No AnyShare client dependency, no borrowed credentials, no third-party packages.
 
 > **This project is not official.** It is not affiliated with, endorsed by, or supported by Beihang University (BUAA) or AISHU Technology (爱数). 北航云盘 is BUAA's service and AnyShare is AISHU's product; this is an independent client that talks to the same service with your own account. Use it at your own risk.
