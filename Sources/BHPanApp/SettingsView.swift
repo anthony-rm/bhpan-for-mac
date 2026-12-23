@@ -310,8 +310,15 @@ struct SettingsView: View {
 
     private var ownLinksSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.t("我的分享链接", "My share links"))
-                .font(.headline)
+            HStack {
+                Text(L10n.t("我的分享链接", "My share links"))
+                    .font(.headline)
+                Spacer()
+                Button(L10n.t("刷新", "Refresh")) {
+                    Task { await model.refreshOwnLinks() }
+                }
+                .controlSize(.small)
+            }
             HStack(spacing: 8) {
                 TextField(L10n.t("远端路径，例如 我的文档库/课程/资料", "Remote path, e.g. 我的文档库/Course"), text: $model.ownLinkPath)
                     .textFieldStyle(.roundedBorder)
@@ -338,7 +345,7 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
             if model.ownedLinks.isEmpty {
-                Text(L10n.t("尚未创建分享链接", "No share links created yet"))
+                Text(L10n.t("暂无分享链接", "No share links"))
                     .foregroundColor(.secondary)
             }
             ForEach(model.ownedLinks) { link in
@@ -367,9 +374,10 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         Image(systemName: link.isExpired() ? "link.badge.plus" : "link")
                             .foregroundColor(.secondary)
-                        Text(link.title)
+                        Text(link.title.isEmpty ? (link.path?.split(separator: "/").last.map(String.init) ?? link.id) : link.title)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .help(link.path ?? link.url)
                         if link.password != nil {
                             Image(systemName: "lock")
                                 .font(.caption)

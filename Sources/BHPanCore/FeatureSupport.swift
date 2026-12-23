@@ -9,6 +9,8 @@ public struct OwnedShareLink: Codable, Equatable, Identifiable, Sendable {
     public var url: String
     public var docid: String?
     public var isDir: Bool
+    /// Server-side path of the shared target (e.g. `安泰_73246201/Course`), when known.
+    public var path: String?
     public var expiresAt: String?
     public var password: String?
     public var createdAt: Double
@@ -16,13 +18,15 @@ public struct OwnedShareLink: Codable, Equatable, Identifiable, Sendable {
     public var limitedTimes: Int?
 
     public init(id: String, title: String, url: String, docid: String? = nil, isDir: Bool = true,
-                expiresAt: String? = nil, password: String? = nil, createdAt: Double = Date().timeIntervalSince1970,
-                accessedTimes: Int? = nil, limitedTimes: Int? = nil) {
+                path: String? = nil, expiresAt: String? = nil, password: String? = nil,
+                createdAt: Double = Date().timeIntervalSince1970, accessedTimes: Int? = nil,
+                limitedTimes: Int? = nil) {
         self.id = id
         self.title = title
         self.url = url
         self.docid = docid
         self.isDir = isDir
+        self.path = path
         self.expiresAt = expiresAt
         self.password = password
         self.createdAt = createdAt

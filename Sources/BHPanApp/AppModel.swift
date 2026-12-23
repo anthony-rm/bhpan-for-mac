@@ -395,6 +395,7 @@ final class AppModel: ObservableObject {
         Task {
             await refreshQuota()
             await refreshCacheStats()
+            await refreshOwnLinks()
             refreshDiskSpace()
         }
         if config.mirrorEnabled { startSyncLoop() }
@@ -606,29 +607,18 @@ final class AppModel: ObservableObject {
     }
 
     func refreshOwnLinks() async {
-        guard let session, !ownedLinks.isEmpty else { return }
+        guard let session else { return }
         let api = client ?? BHPanClient(session: session, store: sessionStore)
         client = api
-        var updated = ownedLinks
-        var changed = false
-        for index in updated.indices {
-            guard let docid = updated[index].docid, !docid.isEmpty else { continue }
-            guard let serverLinks = try? await api.itemShareLinks(docid: docid, isDir: updated[index].isDir) else { continue }
-            guard let remote = serverLinks.first(where: { $0.id == updated[index].id }) else { continue }
-            var merged = updated[index]
-            merged.title = remote.title
-            merged.expiresAt = remote.expiresAt
-            merged.password = remote.password
-            merged.accessedTimes = remote.accessedTimes
-            merged.limitedTimes = remote.limitedTimes
-            if merged != updated[index] {
-                updated[index] = merged
-                changed = true
+        do {
+            let remote = try await api.listOwnShareLinks()
+            if remote != ownedLinks {
+                ownedLinks = remote
+                try? ownedLinkStore.save(remote)
             }
-        }
-        if changed {
-            ownedLinks = updated
-            try? ownedLinkStore.save(updated)
+            ownLinkMessage = nil
+        } catch {
+            ownLinkMessage = error.localizedDescription
         }
     }
 

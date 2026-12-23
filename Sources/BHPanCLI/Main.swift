@@ -402,6 +402,20 @@ enum Cli {
             print("已取消分享 \(linkID)")
             return
         }
+        if parsed.positionals.first == "list" {
+            let (session, _, sessionStore) = try requireSession()
+            let client = BHPanClient(session: session, store: sessionStore)
+            let links = try await client.listOwnShareLinks()
+            if links.isEmpty {
+                print("没有分享链接")
+                return
+            }
+            for link in links {
+                let expiry = link.expiresDate.map { ISO8601DateFormatter().string(from: $0) } ?? "永久"
+                print("\(link.id)\t\(link.title)\t\(expiry)\t\(link.path ?? "-")\t\(link.url)")
+            }
+            return
+        }
         if parsed.positionals.first == "ls" {
             guard parsed.positionals.count >= 2 else { throw CliError(message: "用法: bhpan share ls <远端路径>") }
             let (client, _, resolver) = try await ambientClient()
@@ -746,7 +760,7 @@ enum Cli {
           link <分享链接> [--password <提取码>] [--json] [--save <远端目录>]
                                 查看分享链接内容；`link <链接> <文件名> <本地路径>` 下载单个文件；
                                 `--save` 将链接内容保存到自己的网盘
-          share [ls <路径> | edit <ID或URL> [--title 名称] [--expires YYYY-MM-DD|never] [--password <提取码>] [--clear-password] | rm <ID或URL> | <远端路径> [--expires YYYY-MM-DD] [--password <提取码>] [--title 名称]]
+          share [list | ls <路径> | edit <ID或URL> [--title 名称] [--expires YYYY-MM-DD|never] [--password <提取码>] [--clear-password] | rm <ID或URL> | <远端路径> [--expires YYYY-MM-DD] [--password <提取码>] [--title 名称]]
                                 创建/查看/编辑/取消自己的分享链接；不带参数列出本地记录的链接
           search <关键词> [--rows N] [--json]
           url <远端路径> [--open]  打印/打开对应网页地址

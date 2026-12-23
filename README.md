@@ -15,7 +15,7 @@ A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDri
 - **Search**: system search (Spotlight/Finder search across accounts) through `NSFileProviderSearching` on macOS 26+ (the domain sets `supportsStringSearchRequest`; results come from the ecosearch index and are cached as provider items so they can be opened/downloaded), a menu-bar **搜索… / Search…** window (click a result to open it in the web client), and `bhpan search <keyword>` / `bhpan url <path>` from the terminal.
 - **Transfer centre**: menu-bar icon switches to download/upload arrows with a transfer count tooltip, the menu lists active and failed transfers; active downloads/uploads can be cancelled from Settings (the extension polls `cancel-requests.json` and aborts the URL session; cancelled entries show as 已取消), failed downloads offer **重试 / Retry**, and long (≥ 4 MB or ≥ 3 s) or failed (non-cancelled) transfers post a macOS notification once allowed.
 - **Favourites / quick locations**: items starred with **添加到收藏** appear at the top of the menu-bar menu and in Settings (click to reveal in Finder); `bhpan fav` manages them from the terminal.
-- **Own share links**: create/revoke/edit anonymous links (title, optional expiry date, extraction code) from Settings → **我的分享链接** or `bhpan share`, with access counts refreshed from the server and links recorded locally in `owned-links.json`.
+- **Own share links**: Settings → **我的分享链接** lists all active server-side anonymous links (including ones created in the web client) from `GET /api/doc-share/v1/docs-shared-with-anyone` (paginated), synced into `owned-links.json`; create/edit/revoke from Settings or `bhpan share list|ls|edit|rm`.
 - **Version history**: Finder action **版本历史** opens the app window listing server revisions with one-click Restore; `bhpan revisions <path>` and `bhpan restore <path> <n|rev>` do the same from the terminal (subject to the server's version-retention policy).
 - **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → enable the Finder location, with exact step-by-step instructions for the System Settings switch.
 - **Live dashboard** (updates every second, no restart): Finder-location enabled state, drive quota (used / allocated from `/quota/user`), current downloads/uploads and the last transfers, downloaded files & bytes on disk, metadata cache size, disk free space, session expiry, version, offline list (count/size, Show, Remove Offline) and **清理已下载缓存 / Clear Downloaded Cache** (evicts non-pinned cached files).
@@ -67,7 +67,8 @@ bhpan sync --root "我的文档库/安泰_73246201/some-folder" --dest ~/some-fo
 | Rename / move | `file/rename`; `file/move` for files, `dir/move` for folders; Finder keeps the item identity; a name clash comes back to Finder to resolve |
 | Shared links (共享链接) | Read-only: subscription list from Settings (`links.json`); anonymous link token (revisit `/link/<id>`, or submit the extraction-code form) used as Bearer; `entry-item` + `dir/list` + `osdownload`; tokens refreshed on expiry/401; link items get namespaced ids (`link:<link-id>:<object>`) so a link to your own folder never collides with the library view |
 | **保存到我的网盘** on a subscription | Largest effort: lists the link anonymously, creates a uniquely named folder in the personal library, recreates subfolders, downloads each file through the link and uploads it with the signed-in client |
-| Edit a share link | `PUT /shared-link/v1/document/anonymous/{id}` with title/expires_at/password/allow (204); the path listing returns `accessed_times`, merged into `owned-links.json` |
+| List own share links | `GET /doc-share/v1/docs-shared-with-anyone?offset=0&limit=100` (`{entries:[{doc:{id,path,type},link_configs:[…]}], total_count}`), paged and synced into `owned-links.json` |
+| Edit a share link | `PUT /shared-link/v1/document/anonymous/{id}` with title/expires_at/password/allow (204); the path listing returns `accessed_times` |
 | System search (macOS 26+) | Domain sets `supportsStringSearchRequest` (existing domains updated in place via `addDomain`); extension implements `NSFileProviderSearching` → `BHPanSearchEnumerator` queries ecosearch, caches result records in `metadata.json` so `item(for:)`/`fetchContents` resolve them |
 | **版本历史** (files) | Queues a `.versions` action request; the app opens a revisions window (`RevisionsModel`: `file/revisions`, Restore → `file/restorerevision`, then signals the item) |
 | Library toggle in Settings | Signals the extension; the Finder view updates on refresh |
@@ -79,8 +80,8 @@ Mirror sync (optional, off by default) keeps the original conflict-copy behaviou
 ## Build from source
 
 ```bash
-./scripts/verify.sh            # module boundaries + swift build + swift test (96 tests)
-./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.8.0.zip
+./scripts/verify.sh            # module boundaries + swift build + swift test (97 tests)
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.8.1.zip
 ./scripts/build_app.sh --launch
 ```
 

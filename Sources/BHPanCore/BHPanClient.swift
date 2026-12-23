@@ -214,6 +214,61 @@ public actor BHPanClient: RemoteAPI {
 
     // MARK: - Own share links
 
+    public func listOwnShareLinks() async throws -> [OwnedShareLink] {
+        var all: [OwnedShareLink] = []
+        var offset = 0
+        let limit = 100
+        while true {
+            let data = try await sendRoot("GET", "/doc-share/v1/docs-shared-with-anyone?offset=\(offset)&limit=\(limit)")
+            let page = try Self.parseOwnShareLinksPage(data, server: session.server)
+            all.append(contentsOf: page.links)
+            offset += page.entries
+            if page.entries == 0 || page.entries < limit || offset >= page.total { break }
+        }
+        return all
+    }
+
+    struct OwnShareLinksPage {
+        let links: [OwnedShareLink]
+        let entries: Int
+        let total: Int
+    }
+
+    static func parseOwnShareLinksPage(_ data: Data, server: String) throws -> OwnShareLinksPage {
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw APIError(status: 500, message: "invalid share links response")
+        }
+        let entries = obj["entries"] as? [[String: Any]] ?? []
+        let total = (obj["total_count"] as? Int) ?? entries.count
+        var links: [OwnedShareLink] = []
+        for entry in entries {
+            guard let doc = entry["doc"] as? [String: Any] else { continue }
+            let docid = (doc["id"] as? String) ?? ""
+            let path = (doc["path"] as? String) ?? ""
+            let isDir = (doc["type"] as? String) == "folder"
+            let configs = entry["link_configs"] as? [[String: Any]] ?? []
+            for cfg in configs {
+                guard let id = cfg["id"] as? String else { continue }
+                let password = cfg["password"] as? String
+                let createdAt = ShareLinkParsing.date(cfg["created_at"] as? String)?.timeIntervalSince1970
+                    ?? Date().timeIntervalSince1970
+                links.append(OwnedShareLink(
+                    id: id,
+                    title: (cfg["title"] as? String) ?? "",
+                    url: OwnedShareLink.normalizedURL(id: id, server: server),
+                    docid: docid.isEmpty ? nil : docid,
+                    isDir: isDir,
+                    path: path.isEmpty ? nil : path,
+                    expiresAt: cfg["expires_at"] as? String,
+                    password: (password?.isEmpty ?? true) ? nil : password,
+                    createdAt: createdAt,
+                    accessedTimes: cfg["accessed_times"] as? Int,
+                    limitedTimes: cfg["limited_times"] as? Int))
+            }
+        }
+        return OwnShareLinksPage(links: links, entries: entries.count, total: total)
+    }
+
     public func itemShareLinks(docid: String, isDir: Bool) async throws -> [OwnedShareLink] {
         let type = isDir ? "folder" : "file"
         let path = "/shared-link/v1/document/\(type)/\(Self.percentEncode(docid))?type=anonymous"

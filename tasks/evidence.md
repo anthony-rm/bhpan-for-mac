@@ -604,6 +604,17 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
 
+## v0.8.1 — list all server-side share links (2026-12-23)
+
+- 「我的分享链接」 only showed local `owned-links.json` entries, so links created elsewhere
+  (e.g. in the web client) were invisible. Added `BHPanClient.listOwnShareLinks()` —
+  paginated `GET /api/doc-share/v1/docs-shared-with-anyone?offset=&limit=100` (found in
+  the web client bundle: `entries[].doc.{id,path,type}` + `link_configs[]`) — parsed into
+  `OwnedShareLink` (new optional `path`), synced into `owned-links.json` on app bootstrap
+  and when Settings opens; Settings has a Refresh button and tooltip showing target path.
+- CLI `bhpan share list` prints all active server-side links; live verified against the
+  real account (4 links listed). 97 tests in 5 suites; build 0.8.1.
+
 ## v0.8.0 — offline mode: persistent downloads and offline picker (2026-12-23)
 
 - `OfflinePolicy` (Core) matches direct file pins and pinned-folder descendants by docid
