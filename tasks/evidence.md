@@ -511,3 +511,14 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   `自定义文档库` → 10, `部门文档库` → 2; entering `0_MAC版M1芯片安装包及说明` → 3 entries.
 - 95 tests in 5 suites (added AppConfig explicit-filter round trip and legacy default
   false check); build 0.7.2.
+
+## v0.7.3 — removed the Libraries picker (2026-12-23)
+
+- Removed the Settings → 文档库 checkbox list and the onboarding "which libraries"
+  step (sign-in now goes straight to the Finder-enable step). `AppConfig` dropped
+  `enabledLibraryIds` and `libraryFilterExplicit` (old config keys are ignored on decode);
+  the extension always enumerates every library, and `--probe-list` re-verified
+  共享文档库 38 / 自定义 10 / 部门 2 after rebuilding.
+- Mirror sync (`runSyncCycle` / `bhpan sync`) and `bhpan status` no longer depend on a
+  library filter: sync targets the personal library by default (CLI `--root/--dest`
+  still overrides). 94 tests in 5 suites; build 0.7.3.

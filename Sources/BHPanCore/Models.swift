@@ -114,32 +114,24 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public static let defaultLocalRoot = "~/北航云盘"
 
     public var localRoot: String
-    public var enabledLibraryIds: [String]
     public var syncIntervalSeconds: Double
     public var mirrorEnabled: Bool
     public var language: String
-    /// False = show every library in Finder (default); true = filter by `enabledLibraryIds`.
-    public var libraryFilterExplicit: Bool
 
-    public init(localRoot: String = AppConfig.defaultLocalRoot, enabledLibraryIds: [String] = [],
-                syncIntervalSeconds: Double = 60, mirrorEnabled: Bool = false, language: String = "system",
-                libraryFilterExplicit: Bool = false) {
+    public init(localRoot: String = AppConfig.defaultLocalRoot,
+                syncIntervalSeconds: Double = 60, mirrorEnabled: Bool = false, language: String = "system") {
         self.localRoot = localRoot
-        self.enabledLibraryIds = enabledLibraryIds
         self.syncIntervalSeconds = syncIntervalSeconds
         self.mirrorEnabled = mirrorEnabled
         self.language = language
-        self.libraryFilterExplicit = libraryFilterExplicit
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.localRoot = try c.decodeIfPresent(String.self, forKey: .localRoot) ?? AppConfig.defaultLocalRoot
-        self.enabledLibraryIds = try c.decodeIfPresent([String].self, forKey: .enabledLibraryIds) ?? []
         self.syncIntervalSeconds = try c.decodeIfPresent(Double.self, forKey: .syncIntervalSeconds) ?? 60
         self.mirrorEnabled = try c.decodeIfPresent(Bool.self, forKey: .mirrorEnabled) ?? false
         self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
-        self.libraryFilterExplicit = try c.decodeIfPresent(Bool.self, forKey: .libraryFilterExplicit) ?? false
     }
 
     public var expandedLocalRoot: String {

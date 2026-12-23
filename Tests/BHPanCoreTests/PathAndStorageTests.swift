@@ -55,7 +55,6 @@ import Testing
     var config = AppConfig()
     #expect(config.localRoot == "~/北航云盘")
     #expect(config.syncIntervalSeconds == 60)
-    config.enabledLibraryIds = ["lib1", "lib2"]
     let configStore = ConfigStore(paths: paths)
     try configStore.save(config)
     #expect(configStore.load() == config)
@@ -73,7 +72,6 @@ import Testing
     let json = Data(#"{"localRoot":"~/Custom"}"#.utf8)
     let config = try JSONDecoder().decode(AppConfig.self, from: json)
     #expect(config.localRoot == "~/Custom")
-    #expect(config.enabledLibraryIds.isEmpty)
     #expect(config.syncIntervalSeconds == 60)
     #expect((config.expandedLocalRoot as NSString).isAbsolutePath)
 }

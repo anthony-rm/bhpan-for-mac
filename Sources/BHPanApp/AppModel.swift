@@ -11,7 +11,6 @@ final class AppModel: ObservableObject {
     @Published var config: AppConfig
     @Published var localRootText: String
     @Published var libraries: [Library] = []
-    @Published var enabledIds: Set<String> = []
     @Published var syncing = false
     @Published var paused = false
     @Published var statusText: String
@@ -105,7 +104,6 @@ final class AppModel: ObservableObject {
         self.localRootText = config.localRoot
         self.session = session
         self.stateFile = stateStore.load()
-        self.enabledIds = Set(config.enabledLibraryIds)
         self.shareLinks = shareLinkStore.load()
         self.ownedLinks = ownedLinkStore.load()
         self.favorites = favoriteStore.load()
@@ -327,12 +325,9 @@ final class AppModel: ObservableObject {
         session = nil
         client = nil
         libraries = []
-        enabledIds = []
         quota = nil
         cacheStats = nil
         activity = ActivityState()
-        config.enabledLibraryIds = []
-        try? configStore.save(config)
         if oldSession != nil {
             Task { await FinderLocation.remove(); await MainActor.run { self.refreshDomainStatus() } }
         }
@@ -348,7 +343,7 @@ final class AppModel: ObservableObject {
         }
         client = BHPanClient(session: session, store: sessionStore)
         await refreshLibraries()
-        FinderLocation.signalChange(extra: LibraryCategory.allCases.map { FinderIdentifiers.category($0) } + Array(enabledIds))
+        FinderLocation.signalChange(extra: LibraryCategory.allCases.map { FinderIdentifiers.category($0) } + libraries.map(\.id))
         do {
             _ = try await FinderLocation.addIfNeeded()
         } catch {
@@ -370,12 +365,6 @@ final class AppModel: ObservableObject {
         guard let client else { return }
         do {
             libraries = try await client.allLibraries()
-            let all = Set(libraries.map(\.id))
-            if config.libraryFilterExplicit {
-                enabledIds = Set(config.enabledLibraryIds).intersection(all)
-            } else {
-                enabledIds = all
-            }
         } catch {
             lastError = error.localizedDescription
         }
@@ -425,21 +414,11 @@ final class AppModel: ObservableObject {
     }
 
     func signalFinderRefresh() {
-        var extras = Array(enabledIds)
+        var extras = libraries.map(\.id)
         extras += LibraryCategory.allCases.map { FinderIdentifiers.category($0) }
         extras.append(FinderIdentifiers.links)
         FinderLocation.signalChange(extra: extras)
         updateStatus(L10n.t("已刷新", "Refreshed"))
-    }
-
-    func finishLibrariesStep() {
-        onboardingStep = 3
-        FinderLocation.signalChange()
-        refreshDomainStatus()
-        Task {
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            refreshDomainStatus()
-        }
     }
 
     func finishOnboarding() {
@@ -797,32 +776,9 @@ final class AppModel: ObservableObject {
 
     // MARK: - Config
 
-    func isEnabled(_ library: Library) -> Bool {
-        !config.libraryFilterExplicit || enabledIds.contains(library.id)
-    }
-
-    func setLibrary(_ library: Library, enabled: Bool) {
-        var ids: Set<String>
-        if config.libraryFilterExplicit {
-            ids = enabledIds
-        } else {
-            ids = Set(libraries.map(\.id))
-            config.libraryFilterExplicit = true
-        }
-        if enabled {
-            ids.insert(library.id)
-        } else {
-            ids.remove(library.id)
-        }
-        enabledIds = ids
-        config.enabledLibraryIds = Array(ids).sorted()
-        try? configStore.save(config)
-        FinderLocation.signalChange()
-    }
-
-    func setLanguage(_ raw: String) {
-        config.language = raw
-        L10n.apply(raw)
+    func setLanguage(_ value: String) {
+        config.language = value
+        L10n.apply(value)
         try? configStore.save(config)
         objectWillChange.send()
         updateStatus(statusLine())
@@ -905,15 +861,9 @@ final class AppModel: ObservableObject {
 
     func runSyncCycle() async {
         guard config.mirrorEnabled, let client, !syncing, !paused else { return }
-        let targets: [Library]
-        if config.libraryFilterExplicit {
-            targets = libraries.filter { enabledIds.contains($0.id) }
-        } else {
-            let personal = libraries.filter { $0.category == .personal }
-            targets = personal.isEmpty ? libraries.filter { enabledIds.contains($0.id) } : personal
-        }
+        let targets = libraries.filter { $0.category == .personal }
         guard !targets.isEmpty else {
-            updateStatus(L10n.t("未选择文档库", "No libraries selected"))
+            updateStatus(L10n.t("未找到个人文档库", "No personal library"))
             return
         }
         syncing = true

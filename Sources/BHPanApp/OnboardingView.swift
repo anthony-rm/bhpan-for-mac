@@ -9,7 +9,6 @@ struct OnboardingView: View {
             switch model.onboardingStep {
             case 0: welcome
             case 1: login
-            case 2: libraries
             default: finder
             }
         }
@@ -92,43 +91,6 @@ struct OnboardingView: View {
                 }
             }
             Spacer()
-        }
-    }
-
-    private var libraries: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.t("在 Finder 中显示哪些文档库？", "Which libraries should appear in Finder?"))
-                .font(.system(size: 22, weight: .semibold))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(LibraryCategory.allCases, id: \.self) { category in
-                        let items = model.libraries.filter { $0.category == category }
-                        if !items.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(category.folderName)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                ForEach(items) { library in
-                                    Toggle(isOn: Binding(get: { model.isEnabled(library) },
-                                                         set: { model.setLibrary(library, enabled: $0) })) {
-                                        Text(library.name)
-                                    }
-                                    .toggleStyle(.checkbox)
-                                }
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack {
-                Spacer()
-                Button(L10n.t("继续", "Continue")) {
-                    model.finishLibrariesStep()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.enabledIds.isEmpty)
-            }
         }
     }
 

@@ -11,7 +11,6 @@ struct SettingsView: View {
                 finderSection
                 activitySection
                 storageSection
-                librariesSection
                 linksSection
                 favoritesSection
                 ownLinksSection
@@ -214,32 +213,6 @@ struct SettingsView: View {
             Spacer()
             Text(value)
                 .foregroundColor(.secondary)
-        }
-    }
-
-    private var librariesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.t("文档库", "Libraries"))
-                .font(.headline)
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(LibraryCategory.allCases, id: \.self) { category in
-                    let items = model.libraries.filter { $0.category == category }
-                    if !items.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(category.folderName)
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            ForEach(items) { library in
-                                Toggle(isOn: Binding(get: { model.isEnabled(library) },
-                                                     set: { model.setLibrary(library, enabled: $0) })) {
-                                    Text(library.name)
-                                }
-                                .toggleStyle(.checkbox)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 

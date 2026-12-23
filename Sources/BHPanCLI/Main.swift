@@ -148,7 +148,6 @@ enum Cli {
             print("未登录")
         }
         print("同步文件夹: \(config.expandedLocalRoot)")
-        print("启用的文档库: \(config.enabledLibraryIds.count)")
         print("同步状态: \(state.libraries.count) 个文档库, \(state.libraries.values.reduce(0) { $0 + $1.entries.count }) 个条目")
     }
 
@@ -682,11 +681,8 @@ enum Cli {
             return
         }
 
-        var targets = libraries.filter { config.enabledLibraryIds.contains($0.id) }
-        if targets.isEmpty {
-            targets = libraries.filter { $0.category == .personal }
-        }
-        guard !targets.isEmpty else { throw CliError(message: "没有启用的文档库；用 `bhpan login` 后打开 App 选择，或使用 --root/--dest") }
+        var targets = libraries.filter { $0.category == .personal }
+        guard !targets.isEmpty else { throw CliError(message: "未找到个人文档库；可使用 --root/--dest 指定目录") }
 
         repeat {
             for library in targets {

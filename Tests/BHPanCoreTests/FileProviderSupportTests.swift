@@ -99,19 +99,8 @@ struct FileProviderSupportTests {
     @Test func configDecodesOlderFilesWithoutNewFields() throws {
         let legacy = #"{"localRoot":"~/北航云盘","enabledLibraryIds":["gns://a"],"syncIntervalSeconds":60}"#
         let config = try JSONDecoder().decode(AppConfig.self, from: Data(legacy.utf8))
-        #expect(config.enabledLibraryIds == ["gns://a"])
+        #expect(config.localRoot == "~/北航云盘")
         #expect(config.mirrorEnabled == false)
         #expect(config.language == "system")
-        #expect(config.libraryFilterExplicit == false)
-    }
-
-    @Test func configRoundTripsExplicitLibraryFilter() throws {
-        var config = AppConfig()
-        config.libraryFilterExplicit = true
-        config.enabledLibraryIds = ["gns://a"]
-        let data = try JSONEncoder().encode(config)
-        let decoded = try JSONDecoder().decode(AppConfig.self, from: data)
-        #expect(decoded.libraryFilterExplicit)
-        #expect(decoded.enabledLibraryIds == ["gns://a"])
     }
 }

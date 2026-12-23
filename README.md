@@ -2,12 +2,12 @@
 
 **北航云盘 as a native Finder location — on demand, with cloud-only placeholders, working sync, and a CLI.**
 
-A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDrive, iCloud) and a `bhpan` CLI. Sign in with BUAA SSO in your browser, pick the libraries you want, and your cloud appears under **Locations** in Finder as **北航云盘**. Files stay in the cloud until you open them or click **Download Now**; edits upload back; new files and folders are created on the server; deletions sync. No borrowed credentials, no AnyShare client dependency.
+A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDrive, iCloud) and a `bhpan` CLI. Sign in with BUAA SSO in your browser and your cloud appears under **Locations** in Finder as **北航云盘**. Files stay in the cloud until you open them or click **Download Now**; edits upload back; new files and folders are created on the server; deletions sync. No borrowed credentials, no AnyShare client dependency.
 
 ## What it does
 
 - **Browser sign-in by default** through the site's OAuth2 flow (北航统一身份认证); student-ID + password (RSA-encrypted) is available as a fallback. The app registers its own OAuth client.
-- **Finder location** `北航云盘` (FileProvider domain `bhpan`): `我的文档库 / 共享文档库 / 部门文档库 / 自定义文档库 → library → folders → files`. Every library your account can access is shown by default (including all 共享文档库 libraries); unticking a library in Settings → 文档库 switches to an explicit filter stored in `config.json`.
+- **Finder location** `北航云盘` (FileProvider domain `bhpan`): `我的文档库 / 共享文档库 / 部门文档库 / 自定义文档库 → library → folders → files`. Every library your account can access is shown (including all 共享文档库 libraries).
 - **Dataless files**: everything starts cloud-only (Finder shows the cloud/download badge); opening a file downloads it, `Remove Download` frees the local copy. Size and dates come from the server.
 - **Finder actions** (right-click / toolbar): **下载到本机 / Download Now** (file or the whole folder subtree), **移除本地副本 / Remove Download**, **保持离线 / Keep Offline** (pin + download subtree; pinned files survive cache cleanup), **取消离线标记 / Remove Offline Pin**, **添加到收藏 / Add to Favorites**, **从收藏移除 / Remove from Favorites**, **在网页中打开 / Open in Web**, **复制链接 / Copy Link**, **刷新 / Refresh** (re-enumerates the selected folder and its parent so new remote files appear without reopening), **版本历史 / Version History** (files; opens the app's revisions window with restore).
 - **Uploads, edits, rename and move** from Finder: create files/folders, save changes in place (overwrite upload keeping the same docid), rename and move files/folders (item identifiers stay stable; a name collision is handed back to Finder to resolve), delete files/folders. Remote changes show up when a folder is refreshed/re-opened. If a file changed on the server since it was cached, saving from Finder never overwrites the remote edit: the local edit is uploaded as `name (conflict YYYY-MM-DD HH.mm.ss).ext` next to it. Large uploads (> 8 MB) use the server's chunked multipart API (4 MB parts, retried per part); folder uploads from Finder or `bhpan upload <folder>` recreate the tree.
@@ -16,7 +16,7 @@ A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDri
 - **Favourites / quick locations**: items starred with **添加到收藏** appear at the top of the menu-bar menu and in Settings (click to reveal in Finder); `bhpan fav` manages them from the terminal.
 - **Own share links**: create/revoke/edit anonymous links (title, optional expiry date, extraction code) from Settings → **我的分享链接** or `bhpan share`, with access counts refreshed from the server and links recorded locally in `owned-links.json`.
 - **Version history**: Finder action **版本历史** opens the app window listing server revisions with one-click Restore; `bhpan revisions <path>` and `bhpan restore <path> <n|rev>` do the same from the terminal (subject to the server's version-retention policy).
-- **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → choose libraries → enable the Finder location, with exact step-by-step instructions for the System Settings switch.
+- **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → enable the Finder location, with exact step-by-step instructions for the System Settings switch.
 - **Live dashboard** (updates every second, no restart): Finder-location enabled state, drive quota (used / allocated from `/quota/user`), current downloads/uploads and the last transfers, downloaded files & bytes on disk, metadata cache size, disk free space, session expiry, version, pins and **清理已下载缓存 / Clear Downloaded Cache** (evicts non-pinned cached files).
 - **Optional local mirror** (off by default): two-way folder sync with conflict copies and baseline-safe deletions (the original engine; available in Settings and through `bhpan sync`).
 - **Shared links** (read-only): save 外链 links (e.g. `https://bhpan.buaa.edu.cn/link/…`) in Settings — paste the URL, plus the extraction code if one is required. Saved links appear under **共享链接** at the location root and can be browsed and downloaded without the owner's login; each subscription row offers **保存到我的网盘 / Save to My Drive** (downloads the link tree and uploads it into the personal library as a uniquely named folder); `bhpan link <url>` inspects, downloads or saves from a link in the terminal.
@@ -34,9 +34,8 @@ open /Applications/BHPan.app
 ```
 
 1. Sign in with **通过浏览器登录** (default) or 学号 + 密码.
-2. Pick libraries to show in Finder.
-3. Click **Open System Settings** (it opens the right pane), find **bhpan** in the list and turn on its switch. The app notices the change by itself within a second — no restart.
-4. Open Finder → sidebar **Locations → 北航云盘**.
+2. Click **Open System Settings** (it opens the right pane), find **bhpan** in the list and turn on its switch. The app notices the change by itself within a second — no restart.
+3. Open Finder → sidebar **Locations → 北航云盘**.
 
 The menu-bar cloud icon shows state (`exclamationmark.icloud` when the location is not enabled yet or an error occurred; download/upload arrows while transfers run). Its menu shows the drive usage, running transfers, favourite quick locations, plus *Open in Finder*, *Search…*, *Upload Folder…*, *Refresh Finder*, *Settings…*, *Quit*.
 
@@ -63,7 +62,7 @@ bhpan sync --root "我的文档库/安泰_73246201/some-folder" --dest ~/some-fo
 | **保持离线** / **取消离线标记** | Records a pin (`pins.json`) and downloads the subtree; cache cleanup skips pinned files and their descendants |
 | **添加到收藏** / **从收藏移除** | Updates `favorites.json`; the app picks it up within a second for the menu-bar quick list and Settings |
 | **在网页中打开** / **复制链接** | Queues an action request (`action-queue.json`) that the app executes with `NSWorkspace`/`NSPasteboard` — the sandboxed extension itself may not use AppKit |
-| **刷新** | Signals the item's folder, its parent, the working set (and root for categories) so the daemon re-enumerates and diffs against the cache; the menu-bar *Refresh Finder* now also signals enabled libraries, categories and 共享链接 |
+| **刷新** | Signals the item's folder, its parent, the working set (and root for categories) so the daemon re-enumerates and diffs against the cache; the menu-bar *Refresh Finder* now also signals all libraries, categories and 共享链接 |
 | Rename / move | `file/rename`; `file/move` for files, `dir/move` for folders; Finder keeps the item identity; a name clash comes back to Finder to resolve |
 | Shared links (共享链接) | Read-only: subscription list from Settings (`links.json`); anonymous link token (revisit `/link/<id>`, or submit the extraction-code form) used as Bearer; `entry-item` + `dir/list` + `osdownload`; tokens refreshed on expiry/401; link items get namespaced ids (`link:<link-id>:<object>`) so a link to your own folder never collides with the library view |
 | **保存到我的网盘** on a subscription | Largest effort: lists the link anonymously, creates a uniquely named folder in the personal library, recreates subfolders, downloads each file through the link and uploads it with the signed-in client |
@@ -80,7 +79,7 @@ Mirror sync (optional, off by default) keeps the original conflict-copy behaviou
 
 ```bash
 ./scripts/verify.sh            # module boundaries + swift build + swift test (94 tests)
-./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.7.2.zip
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.7.3.zip
 ./scripts/build_app.sh --launch
 ```
 
@@ -92,7 +91,7 @@ The FileProvider extension is assembled without Xcode: a SwiftPM executable targ
 - **Shared links are read-only** and need the network for every listing; links that require phone verification (`verify_mobile`) are rejected. A link to a folder in your own library shows a second, read-only copy of it under 共享链接 (separate Finder items, same cloud content).
 - **Concurrent edit conflicts** keep both versions: the local edit becomes a timestamped `name (conflict …).ext` copy (no merge prompt, no silent overwrite).
 - **Version history** depends on the server's retention policy; `file/revisions` only lists versions the server kept (fresh test files sometimes show only the current revision until the server retains one).
-- **Search** requires macOS 26+ for system Spotlight/Finder integration (`NSFileProviderSearching`); the menu-bar window and `bhpan search` work on macOS 13+. Hits come from the server index and can point outside your enabled libraries, in which case download follows the server's permission rules.
+- **Search** requires macOS 26+ for system Spotlight/Finder integration (`NSFileProviderSearching`); the menu-bar window and `bhpan search` work on macOS 13+. Hits come from the server index and can point outside the libraries shown in Finder, in which case download follows the server's permission rules.
 - **Transfers** can be cancelled while in flight (the extension polls `cancel-requests.json` every 250 ms and aborts the URL session; FileProvider may briefly retry a cancelled fetch before giving up). Failed downloads can be retried from Settings. Notifications require the one-time macOS permission prompt.
 - No multi-account.
 - Only tested against BUAA's instance (`bhpan.buaa.edu.cn`). Other AnyShare 7 schools likely work by changing the server, untested.

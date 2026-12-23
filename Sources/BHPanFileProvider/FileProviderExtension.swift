@@ -203,13 +203,6 @@ actor FileProviderBackend {
         return made
     }
 
-    private func enabledIds() -> Set<String>? {
-        let config = configStore.load()
-        guard config.libraryFilterExplicit else { return nil }
-        let ids = Set(config.enabledLibraryIds)
-        return ids.isEmpty ? nil : ids
-    }
-
     // MARK: Read
 
     /// Records from the API reuse the identifier of an already-cached item with the same
@@ -226,20 +219,12 @@ actor FileProviderBackend {
 
     func libraries(in category: LibraryCategory) async throws -> [Library] {
         let api = try currentClient()
-        let all = try await api.libraries(category)
-        if let enabled = enabledIds() {
-            return all.filter { enabled.contains($0.id) }
-        }
-        return all
+        return try await api.libraries(category)
     }
 
     func allLibraries() async throws -> [Library] {
         let api = try currentClient()
-        let all = try await api.allLibraries()
-        if let enabled = enabledIds() {
-            return all.filter { enabled.contains($0.id) }
-        }
-        return all
+        return try await api.allLibraries()
     }
 
     private func linksRootRecord() -> FinderItemRecord {
