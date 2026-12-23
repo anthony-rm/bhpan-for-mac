@@ -592,3 +592,14 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   (~7.5% of diameter, ≈1 px at 14 px display) while leaving the emblem diameter and
   inner ring untouched. Regenerated BHPanSymbol.car; 32 px render verified to show a
   continuous, clearly visible dark outer ring. 95 tests in 5 suites; build 0.7.8.
+
+## v0.7.9 — simple 北航 wordmark icon (2026-12-23)
+
+- Dropped the official BUAA emblem art and generated scripts from the repo (no claim of
+  official branding). App icon is now a blue gradient rounded square with bold white 北航
+  (PingFang SC Semibold, CoreText-centered, scripts/make_icon.swift). Finder sidebar
+  symbol `custom.bhpan` is the same 北航 wordmark outlined with CoreText into a Template
+  v.7.0 SVG (scripts/make_wordmark_template.swift), compiled through the same
+  CoreThemeDefinition car tool (scripts/make_symbol.sh). Removed make_symbol_template.py,
+  Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
+  symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
