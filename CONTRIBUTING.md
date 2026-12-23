@@ -21,7 +21,7 @@ cd bhpan-for-mac
 ./scripts/build_app.sh --launch
 ```
 
-Requirements: macOS 13+, Xcode Command Line Tools (`xcode-select --install`). No Xcode app, no Apple Developer account. Tests use Swift Testing (not XCTest) because the CLT ships no XCTest.
+Requirements: a toolchain with the macOS 26 SDK (Xcode 26+ or matching Command Line Tools). No Apple Developer account. The app deploys to macOS 13+. Tests use Swift Testing (not XCTest) because the CLT ships no XCTest.
 
 Useful headless hooks (they do not open windows):
 

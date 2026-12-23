@@ -123,7 +123,7 @@ shasum -a 256 {asset}
 
 build = f"""## Build from source
 
-Requires macOS 13+ and the Xcode Command Line Tools (`xcode-select --install`); no Xcode app or Apple Developer account needed.
+Requires a toolchain with the macOS 26 SDK (Xcode 26+ or the matching Command Line Tools); no Apple Developer account needed. The built app runs on macOS 13+.
 
 ```bash
 git clone {repo_url}.git

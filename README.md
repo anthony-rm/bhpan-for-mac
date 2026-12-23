@@ -99,7 +99,7 @@ bhpan sync --root "我的文档库/个人文档库/some-folder" --dest ~/some-fo
 
 ### Build from source
 
-**Requirements:** macOS 13 Ventura or later, and the Xcode Command Line Tools (`xcode-select --install`). No Xcode app needed, no Apple Developer account, no payment.
+**Requirements:** a toolchain with the macOS 26 SDK — Xcode 26+ or the matching Command Line Tools (`xcode-select --install`, no Xcode app needed if your CLT is new enough). No Apple Developer account, no payment. The built app runs on macOS 13 or later; the macOS 26+ SDK is only needed to compile the `NSFileProviderSearching` search support.
 
 ```bash
 git clone https://github.com/anthony-rm/bhpan-for-mac.git
@@ -148,7 +148,7 @@ Four SwiftPM targets with boundaries enforced by `scripts/verify.sh` and CI:
 - **`Sources/BHPanApp`** — the SwiftUI menu-bar app: onboarding, sidebar dashboard, share/favourites/search/versions windows, Liquid Glass controls with a macOS 13 fallback, bilingual `L10n`.
 - **`Sources/BHPanCLI`** — the `bhpan` command line, sharing the app's login and state directory.
 
-Tests use Swift Testing (98 tests, 5 suites) with a fake remote API and fake filesystem. CI runs `./scripts/verify.sh` and builds the app bundle on the `macos-15` runner.
+Tests use Swift Testing (98 tests, 5 suites) with a fake remote API and fake filesystem. CI runs `./scripts/verify.sh` and builds the app bundle on the `xcode-27` runner (the macOS 26+ SDK is needed to compile the `NSFileProviderSearching` search support; the built app still runs on macOS 13).
 
 ## Built with / prior art
 
