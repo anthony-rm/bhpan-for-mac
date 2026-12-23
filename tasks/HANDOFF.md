@@ -1,19 +1,25 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.8.1)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.8.2)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.8.1 (server-side list of all own share links in
-   Settings / CLI).
+2. `git log --oneline -5` → HEAD: v0.8.2 (share-link revoke feedback + web-style list).
 3. `./scripts/verify.sh` (97 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.8.1.zip`.
+   `dist/BHPan-0.8.2.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
    `--probe-write <path> <text>`, `--probe-menu`.
    (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
    AGENTS.md timed out earlier, do not retry without consent.)
+
+## v0.8.2 notes
+
+- Share link revoke now has an alert confirmation via `AppModel.pendingRevokeOwnLink`
+  (CLT has no SwiftUI `@State` macro — all view state lives in AppModel), a progress
+  spinner (`revokingOwnLinkID`), success/error messages (`ownLinkMessageIsError`), and
+  treats DELETE 404 as already revoked. Section UI is a web-style table card.
 
 ## v0.8.1 notes
 

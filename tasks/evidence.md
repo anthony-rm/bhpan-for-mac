@@ -604,6 +604,18 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
 
+## v0.8.2 — share-link revoke feedback + web-style list (2026-12-23)
+
+- Revoke fixes: confirmation alert before deleting, per-row progress, success message
+  «已取消分享» and red error text when the API rejects; DELETE 404 is treated as already
+  revoked and still removes the local row. Live API round-trip verified via CLI with a
+  temporary shared file (create → list → revoke → delete file; cleanup clean).
+- 我的分享链接 redesigned to match the web share manager: card with column headers
+  (名称 / 标题 / 有效期 / 访问 / actions), folder/file icons, path subtitle, title column,
+  lock + 提取码 marker, permanent/expiry/expired status, visit count, icon actions
+  (copy, edit, revoke); creation form and inline editor in matching cards; row count
+  beside the heading. 97 tests; build 0.8.2.
+
 ## v0.8.1 — list all server-side share links (2026-12-23)
 
 - 「我的分享链接」 only showed local `owned-links.json` entries, so links created elsewhere

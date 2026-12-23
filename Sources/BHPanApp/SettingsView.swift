@@ -32,6 +32,17 @@ struct SettingsView: View {
                 model.refreshDiskSpace()
             }
         }
+        .alert(L10n.t("取消分享链接？", "Revoke share link?"),
+               isPresented: Binding(get: { model.pendingRevokeOwnLink != nil }, set: { if !$0 { model.pendingRevokeOwnLink = nil } }),
+               presenting: model.pendingRevokeOwnLink) { link in
+            Button(L10n.t("取消分享", "Revoke"), role: .destructive) {
+                model.pendingRevokeOwnLink = nil
+                Task { await model.revokeOwnLink(link.id) }
+            }
+            Button(L10n.t("保留", "Keep"), role: .cancel) { model.pendingRevokeOwnLink = nil }
+        } message: { link in
+            Text(ownLinkTitle(link))
+        }
     }
 
     private var accountSection: some View {
@@ -308,107 +319,210 @@ struct SettingsView: View {
         }
     }
 
+    private func ownLinkTargetName(_ link: OwnedShareLink) -> String {
+        if let path = link.path, let last = path.split(separator: "/").last {
+            return String(last)
+        }
+        return link.title.isEmpty ? link.id : link.title
+    }
+
+    private func ownLinkTitle(_ link: OwnedShareLink) -> String {
+        if !link.title.isEmpty { return link.title }
+        if let path = link.path, let last = path.split(separator: "/").last { return String(last) }
+        return link.id
+    }
+
+    private func ownLinkExpiry(_ link: OwnedShareLink) -> String {
+        if link.isExpired() { return L10n.t("已过期", "Expired") }
+        if let expires = link.expiresDate { return Fmt.date(expires) }
+        return L10n.t("永久", "Permanent")
+    }
+
     private var ownLinksSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 Text(L10n.t("我的分享链接", "My share links"))
                     .font(.headline)
+                if !model.ownedLinks.isEmpty {
+                    Text("\(model.ownedLinks.count)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
                 Spacer()
                 Button(L10n.t("刷新", "Refresh")) {
                     Task { await model.refreshOwnLinks() }
                 }
                 .controlSize(.small)
             }
-            HStack(spacing: 8) {
-                TextField(L10n.t("远端路径，例如 我的文档库/课程/资料", "Remote path, e.g. 我的文档库/Course"), text: $model.ownLinkPath)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { Task { await model.createOwnLink() } }
-                TextField(L10n.t("标题", "Title"), text: $model.ownLinkTitle)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 140)
-            }
-            HStack(spacing: 8) {
-                TextField(L10n.t("到期 YYYY-MM-DD（留空永久）", "Expires YYYY-MM-DD (optional)"), text: $model.ownLinkExpires)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 210)
-                SecureField(L10n.t("提取码（可选）", "Code (optional)"), text: $model.ownLinkPassword)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 160)
-                Button(L10n.t("创建", "Create")) {
-                    Task { await model.createOwnLink() }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField(L10n.t("远端路径，例如 我的文档库/课程/资料", "Remote path, e.g. 我的文档库/Course"), text: $model.ownLinkPath)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await model.createOwnLink() } }
+                    TextField(L10n.t("标题", "Title"), text: $model.ownLinkTitle)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 150)
                 }
-                .disabled(model.ownLinkPath.trimmingCharacters(in: .whitespaces).isEmpty || model.ownLinkBusy)
+                HStack(spacing: 8) {
+                    TextField(L10n.t("到期 YYYY-MM-DD（留空永久）", "Expires YYYY-MM-DD (optional)"), text: $model.ownLinkExpires)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                    SecureField(L10n.t("提取码（可选）", "Code (optional)"), text: $model.ownLinkPassword)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 140)
+                    Spacer()
+                    Button(L10n.t("创建", "Create")) {
+                        Task { await model.createOwnLink() }
+                    }
+                    .disabled(model.ownLinkPath.trimmingCharacters(in: .whitespaces).isEmpty || model.ownLinkBusy)
+                }
             }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+
             if let message = model.ownLinkMessage {
                 Text(message)
                     .font(.callout)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(model.ownLinkMessageIsError ? .red : .secondary)
             }
+
             if model.ownedLinks.isEmpty {
                 Text(L10n.t("暂无分享链接", "No share links"))
                     .foregroundColor(.secondary)
-            }
-            ForEach(model.ownedLinks) { link in
-                if model.editingOwnLinkID == link.id {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            TextField(L10n.t("标题", "Title"), text: $model.editOwnLinkTitle)
-                                .textFieldStyle(.roundedBorder)
-                            TextField(L10n.t("到期 YYYY-MM-DD（留空永久）", "Expires YYYY-MM-DD (optional)"), text: $model.editOwnLinkExpires)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 210)
-                            SecureField(L10n.t("提取码（留空无）", "Code (empty = none)"), text: $model.editOwnLinkPassword)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 160)
-                        }
-                        HStack(spacing: 8) {
-                            Button(L10n.t("保存", "Save")) {
-                                Task { await model.saveOwnLinkEdit() }
-                            }
-                            Button(L10n.t("取消", "Cancel")) {
-                                model.cancelOwnLinkEdit()
-                            }
-                        }
+            } else {
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Text(L10n.t("名称", "Name")).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(L10n.t("标题", "Title")).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(L10n.t("有效期", "Expires")).frame(width: 96, alignment: .leading)
+                        Text(L10n.t("访问", "Visits")).frame(width: 56, alignment: .trailing)
+                        Text("").frame(width: 96, alignment: .trailing)
                     }
-                } else {
-                    HStack(spacing: 8) {
-                        Image(systemName: link.isExpired() ? "link.badge.plus" : "link")
-                            .foregroundColor(.secondary)
-                        Text(link.title.isEmpty ? (link.path?.split(separator: "/").last.map(String.init) ?? link.id) : link.title)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(link.path ?? link.url)
-                        if link.password != nil {
-                            Image(systemName: "lock")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    Divider()
+                    ForEach(Array(model.ownedLinks.enumerated()), id: \.element.id) { index, link in
+                        if model.editingOwnLinkID == link.id {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: link.isDir ? "folder" : "doc")
+                                        .foregroundColor(.accentColor)
+                                    Text(ownLinkTargetName(link))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer()
+                                }
+                                HStack(spacing: 8) {
+                                    TextField(L10n.t("标题", "Title"), text: $model.editOwnLinkTitle)
+                                        .textFieldStyle(.roundedBorder)
+                                    TextField(L10n.t("到期 YYYY-MM-DD（留空永久）", "Expires YYYY-MM-DD (optional)"), text: $model.editOwnLinkExpires)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 200)
+                                    SecureField(L10n.t("提取码（留空无）", "Code (empty = none)"), text: $model.editOwnLinkPassword)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 140)
+                                }
+                                HStack(spacing: 8) {
+                                    Button(L10n.t("保存", "Save")) {
+                                        Task { await model.saveOwnLinkEdit() }
+                                    }
+                                    Button(L10n.t("取消", "Cancel")) {
+                                        model.cancelOwnLinkEdit()
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .padding(10)
+                        } else {
+                            HStack(spacing: 12) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: link.isDir ? "folder" : "doc")
+                                        .foregroundColor(.accentColor)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(ownLinkTargetName(link))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        if let path = link.path, path != ownLinkTargetName(link) {
+                                            Text(path)
+                                                .font(.caption)
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .help(link.path ?? link.url)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ownLinkTitle(link))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    if link.password != nil {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "lock.fill")
+                                            Text(L10n.t("提取码", "Code"))
+                                        }
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .help(link.url)
+
+                                Text(ownLinkExpiry(link))
+                                    .font(.callout)
+                                    .foregroundColor(link.isExpired() ? .orange : .secondary)
+                                    .frame(width: 96, alignment: .leading)
+
+                                Text(link.accessedTimes.map(String.init) ?? "—")
+                                    .font(.callout)
+                                    .foregroundColor(.secondary)
+                                    .frame(width: 56, alignment: .trailing)
+
+                                HStack(spacing: 2) {
+                                    Button {
+                                        model.copyText(link.url)
+                                    } label: {
+                                        Image(systemName: "doc.on.doc")
+                                    }
+                                    .help(L10n.t("复制链接", "Copy Link"))
+                                    Button {
+                                        model.beginOwnLinkEdit(link)
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                    }
+                                    .help(L10n.t("编辑", "Edit"))
+                                    if model.revokingOwnLinkID == link.id {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                            .frame(width: 18, height: 18)
+                                    } else {
+                                        Button(role: .destructive) {
+                                            model.pendingRevokeOwnLink = link
+                                        } label: {
+                                            Image(systemName: "trash")
+                                        }
+                                        .help(L10n.t("取消分享", "Revoke"))
+                                        .disabled(model.revokingOwnLinkID != nil)
+                                    }
+                                }
+                                .buttonStyle(.borderless)
+                                .frame(width: 96, alignment: .trailing)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
                         }
-                        if link.isExpired() {
-                            Text(L10n.t("已过期", "Expired"))
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                        } else if let expires = link.expiresDate {
-                            Text(L10n.t("到期 ", "Expires ") + Fmt.date(expires))
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        if let visits = link.accessedTimes {
-                            Text(L10n.t("\(visits) 次访问", "\(visits) visits"))
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        Button(L10n.t("复制链接", "Copy Link")) {
-                            model.copyText(link.url)
-                        }
-                        Button(L10n.t("编辑", "Edit")) {
-                            model.beginOwnLinkEdit(link)
-                        }
-                        Button(L10n.t("取消分享", "Revoke")) {
-                            Task { await model.revokeOwnLink(link.id) }
+                        if index < model.ownedLinks.count - 1 {
+                            Divider().padding(.leading, 10)
                         }
                     }
                 }
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.15)))
             }
         }
     }

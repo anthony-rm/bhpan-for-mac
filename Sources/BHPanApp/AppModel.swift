@@ -42,6 +42,9 @@ final class AppModel: ObservableObject {
     @Published var ownLinkExpires = ""
     @Published var ownLinkBusy = false
     @Published var ownLinkMessage: String?
+    @Published var ownLinkMessageIsError = false
+    @Published var revokingOwnLinkID: String?
+    @Published var pendingRevokeOwnLink: OwnedShareLink?
     @Published var editingOwnLinkID: String?
     @Published var editOwnLinkTitle = ""
     @Published var editOwnLinkExpires = ""
@@ -557,6 +560,7 @@ final class AppModel: ObservableObject {
         guard !path.isEmpty, !ownLinkBusy, let session else { return }
         ownLinkBusy = true
         ownLinkMessage = nil
+        ownLinkMessageIsError = false
         defer { ownLinkBusy = false }
         do {
             let api = client ?? BHPanClient(session: session, store: sessionStore)
@@ -574,6 +578,7 @@ final class AppModel: ObservableObject {
                 formatter.dateFormat = "yyyy-MM-dd"
                 guard let day = formatter.date(from: expiryText) else {
                     ownLinkMessage = L10n.t("到期日期格式应为 YYYY-MM-DD", "Expiry should be YYYY-MM-DD")
+                    ownLinkMessageIsError = true
                     return
                 }
                 expiry = day.addingTimeInterval(86399)
@@ -589,20 +594,33 @@ final class AppModel: ObservableObject {
             ownLinkMessage = L10n.t("已创建分享链接", "Share link created")
         } catch {
             ownLinkMessage = error.localizedDescription
+            ownLinkMessageIsError = true
         }
     }
 
+    private func removeOwnedLinkLocally(_ id: String) {
+        ownedLinks = (try? ownedLinkStore.remove(id: id)) ?? ownedLinks.filter { $0.id != id }
+        if editingOwnLinkID == id { editingOwnLinkID = nil }
+    }
+
     func revokeOwnLink(_ id: String) async {
-        guard let session else { return }
+        guard let session, revokingOwnLinkID == nil else { return }
         ownLinkMessage = nil
+        ownLinkMessageIsError = false
+        revokingOwnLinkID = id
+        defer { revokingOwnLinkID = nil }
+        let api = client ?? BHPanClient(session: session, store: sessionStore)
+        client = api
         do {
-            let api = client ?? BHPanClient(session: session, store: sessionStore)
-            client = api
             try await api.revokeShareLink(id: id)
-            ownedLinks = (try? ownedLinkStore.remove(id: id)) ?? ownedLinks.filter { $0.id != id }
-            if editingOwnLinkID == id { editingOwnLinkID = nil }
+            removeOwnedLinkLocally(id)
+            ownLinkMessage = L10n.t("已取消分享", "Share link revoked")
+        } catch let error as APIError where error.status == 404 {
+            removeOwnedLinkLocally(id)
+            ownLinkMessage = L10n.t("已取消分享", "Share link revoked")
         } catch {
             ownLinkMessage = error.localizedDescription
+            ownLinkMessageIsError = true
         }
     }
 
@@ -617,8 +635,10 @@ final class AppModel: ObservableObject {
                 try? ownedLinkStore.save(remote)
             }
             ownLinkMessage = nil
+            ownLinkMessageIsError = false
         } catch {
             ownLinkMessage = error.localizedDescription
+            ownLinkMessageIsError = true
         }
     }
 
@@ -639,9 +659,11 @@ final class AppModel: ObservableObject {
     func saveOwnLinkEdit() async {
         guard let id = editingOwnLinkID, let session else { return }
         ownLinkMessage = nil
+        ownLinkMessageIsError = false
         let title = editOwnLinkTitle.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else {
             ownLinkMessage = L10n.t("标题不能为空", "Title cannot be empty")
+            ownLinkMessageIsError = true
             return
         }
         var expiry: Date?
@@ -677,6 +699,7 @@ final class AppModel: ObservableObject {
             ownLinkMessage = L10n.t("已更新分享链接", "Share link updated")
         } catch {
             ownLinkMessage = error.localizedDescription
+            ownLinkMessageIsError = true
         }
     }
 
