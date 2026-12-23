@@ -1,19 +1,25 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.7.7)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.7.8)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.7.7 (BUAA emblem as custom SF Symbol for the
-   Finder sidebar location; app icon also BUAA emblem since v0.7.6).
+2. `git log --oneline -5` → HEAD: v0.7.8 (thicker outer ring on the sidebar emblem
+   symbol; v0.7.7 added the custom symbol, v0.7.6 the app icon).
 3. `./scripts/verify.sh` (95 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.7.7.zip`.
+   `dist/BHPan-0.7.8.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
    `--probe-write <path> <text>`, `--probe-menu`.
    (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
    AGENTS.md timed out earlier, do not retry without consent.)
+
+## v0.7.8 notes
+
+- Sidebar emblem symbol now has a bold outer ring (`OUTER_RING_SHRINK = 0.86` in
+  scripts/make_symbol_template.py) so the border stays visible at 14 px. Regenerate with
+  ./scripts/make_symbol.sh; Relaunch Finder to pick it up.
 
 ## v0.7.7 notes
 

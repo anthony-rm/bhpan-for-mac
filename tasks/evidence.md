@@ -582,3 +582,13 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   emblem (double ring, Chinese/English lettering, 1952). 95 tests in 5 suites; build 0.7.7.
   Finder sidebar may cache icons: restart Finder (Option-click → Relaunch) or re-enable
   the extension to refresh.
+
+## v0.7.8 — bolder emblem outer ring for sidebar symbol (2026-12-23)
+
+- The emblem's outer ring in the vector source is only ~2.3 units thick on a 558
+  viewBox (≈0.06 px at Finder's ~14 px symbol size), practically invisible.
+  `make_symbol_template.py` now shrinks the inner contour of path 0 (the outer ring)
+  around the emblem centre by `OUTER_RING_SHRINK = 0.86`, making the border ~42 units
+  (~7.5% of diameter, ≈1 px at 14 px display) while leaving the emblem diameter and
+  inner ring untouched. Regenerated BHPanSymbol.car; 32 px render verified to show a
+  continuous, clearly visible dark outer ring. 95 tests in 5 suites; build 0.7.8.

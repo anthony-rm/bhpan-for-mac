@@ -73,8 +73,12 @@ def parse_path(d):
 
 
 # Final coordinates inside the 558-unit emblem viewBox (y-down).
-def to_view(px, py):
-    return (px * 0.1, src_h - py * 0.1)
+def to_view(px, py, shrink=None):
+    vx, vy = px * 0.1, src_h - py * 0.1
+    if shrink is not None:
+        vx = 279.0 + (vx - 279.0) * shrink
+        vy = 279.0 + (vy - 279.0) * shrink
+    return (vx, vy)
 
 
 CAP_HEIGHT = 70.459
@@ -97,20 +101,37 @@ def fmt(v):
     return f"{v:.3f}".rstrip("0").rstrip(".")
 
 
+# The emblem's outer ring is path 0 (two contours). Shrinking its inner contour
+# makes the outer border bold enough to stay visible at Finder's ~14 px sidebar size.
+OUTER_RING_SHRINK = 0.86
+
+
 def glyph_path_data(column_x):
     tx = column_x + SIDE_BEARING
     parts = []
-    for d in re.findall(r'<path[^>]*\sd="([^"]+)"', svg):
-        for cmd, pts in parse_path(d):
-            if cmd == "Z":
-                parts.append("Z")
-                continue
-            coords = []
-            for j in range(0, len(pts), 2):
-                vx, vy = to_view(pts[j], pts[j + 1])
-                coords.append(fmt(tx + vx * scale))
-                coords.append(fmt(ty + vy * scale))
-            parts.append(cmd + " ".join(coords))
+    for path_index, d in enumerate(re.findall(r'<path[^>]*\sd="([^"]+)"', svg)):
+        cmds = parse_path(d)
+        subpaths = []
+        current = []
+        for cmd, pts in cmds:
+            if cmd == "M" and current:
+                subpaths.append(current)
+                current = []
+            current.append((cmd, pts))
+        if current:
+            subpaths.append(current)
+        for sub_index, sub in enumerate(subpaths):
+            shrink = OUTER_RING_SHRINK if path_index == 0 and sub_index == 1 else None
+            for cmd, pts in sub:
+                if cmd == "Z":
+                    parts.append("Z")
+                    continue
+                coords = []
+                for j in range(0, len(pts), 2):
+                    vx, vy = to_view(pts[j], pts[j + 1], shrink=shrink)
+                    coords.append(fmt(tx + vx * scale))
+                    coords.append(fmt(ty + vy * scale))
+                parts.append(cmd + " ".join(coords))
     return " ".join(parts)
 
 
