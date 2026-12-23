@@ -603,3 +603,9 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   CoreThemeDefinition car tool (scripts/make_symbol.sh). Removed make_symbol_template.py,
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
+
+## v0.7.10 — margins around 北航 wordmark (2026-12-23)
+
+- App icon font 370 → 315 px (PingFang SC Semibold) for comfortable side margins.
+- Sidebar symbol template scales the wordmark to 0.82 × cap height with sideBearing 12
+  and vertical centering; previewed in dist/icon-preview.png. 95 tests; build 0.7.10.

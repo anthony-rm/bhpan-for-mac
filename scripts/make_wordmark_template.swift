@@ -15,7 +15,8 @@ let symbolName = CommandLine.arguments[2]
 let text = CommandLine.arguments[3]
 
 let capHeight: CGFloat = 70.459
-let sideBearing: CGFloat = 9.766
+let sideBearing: CGFloat = 12.0
+let artworkScale: CGFloat = 0.82
 let baseline: CGFloat = 696.0
 let top: CGFloat = baseline - capHeight
 let guideLeft: CGFloat = 263.0
@@ -53,7 +54,8 @@ guard box.width > 0, box.height > 0 else {
     fputs("no glyph geometry for text\n", stderr)
     exit(1)
 }
-let scale = capHeight / box.height
+let scale = artworkScale * capHeight / box.height
+let artHeight = box.height * scale
 let artWidth = box.width * scale
 if artWidth > maximumWidth {
     fputs("wordmark too wide for symbol template\n", stderr)
@@ -98,7 +100,7 @@ func svgPath(_ path: CGPath, transform: CGAffineTransform) -> String {
 var glyphGroups: [String] = []
 for column in columns {
     let tx = column.x + sideBearing - box.minX * scale
-    let ty = baseline + box.minY * scale
+    let ty = baseline - (capHeight - artHeight) / 2 + box.minY * scale
     let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: -scale, tx: tx, ty: ty)
     glyphGroups.append("    <g id=\"\(column.weight)-S\"><path d=\"\(svgPath(combined, transform: transform))\"/></g>")
 }

@@ -35,7 +35,7 @@ NSColor.white.withAlphaComponent(0.16).setStroke()
 shape.lineWidth = 8
 shape.stroke()
 
-let font = NSFont(name: "PingFangSC-Semibold", size: 370) ?? NSFont.systemFont(ofSize: 370, weight: .semibold)
+let font = NSFont(name: "PingFangSC-Semibold", size: 315) ?? NSFont.systemFont(ofSize: 315, weight: .semibold)
 let attributed = NSAttributedString(string: "北航", attributes: [
     .font: font,
     .foregroundColor: NSColor.white,
