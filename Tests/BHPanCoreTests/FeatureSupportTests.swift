@@ -240,7 +240,7 @@ struct FeatureSupportTests {
     }
 
     @Test func parsesServerOwnShareLinksPage() throws {
-        let json = #"{"entries":[{"doc":{"id":"gns://LIB/FOLDER","path":"LIB/Folder","type":"folder"},"link_configs":[{"id":"AAA","title":"Folder","created_at":"2026-12-21T20:37:19+08:00","expires_at":"1970-01-01T08:00:00+08:00","password":"","accessed_times":12,"limited_times":-1}]},{"doc":{"id":"gns://LIB/FILE","path":"LIB/a.zip","type":"file"},"link_configs":[{"id":"BBB","title":"","created_at":"2026-10-20T22:12:52+08:00","password":"1234","accessed_times":0,"limited_times":5}]}],"total_count":5}"#
+        let json = #"{"entries":[{"doc":{"id":"gns://LIB/FOLDER","path":"LIB/Folder","type":"folder"},"link_configs":[{"id":"AAA","title":"Folder","allow":["display","preview","download","create","modify"],"created_at":"2026-12-21T20:37:19+08:00","expires_at":"1970-01-01T08:00:00+08:00","password":"","accessed_times":12,"limited_times":-1}]},{"doc":{"id":"gns://LIB/FILE","path":"LIB/a.zip","type":"file"},"link_configs":[{"id":"BBB","title":"","allow":["display","download"],"created_at":"2026-10-20T22:12:52+08:00","password":"1234","accessed_times":0,"limited_times":5}]}],"total_count":5}"#
         let page = try BHPanClient.parseOwnShareLinksPage(Data(json.utf8), server: "https://bhpan.buaa.edu.cn")
         #expect(page.entries == 2)
         #expect(page.total == 5)
@@ -256,10 +256,13 @@ struct FeatureSupportTests {
         #expect(first.limitedTimes == -1)
         #expect(first.expiresDate == nil)
         #expect(first.url == "https://bhpan.buaa.edu.cn/link/AAA")
+        #expect(first.allowList == ["display", "preview", "download", "create", "modify"])
+        #expect(first.allowsPreview && first.allowsDownload && first.allowsUpload)
         let second = try #require(page.links.last)
         #expect(second.isDir == false)
         #expect(second.title == "")
         #expect(second.password == "1234")
         #expect(second.limitedTimes == 5)
+        #expect(second.allowsPreview == false && second.allowsDownload && second.allowsUpload == false)
     }
 }

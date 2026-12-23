@@ -20,7 +20,7 @@ struct SettingsView: View {
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(minWidth: 640, minHeight: 500)
+        .frame(minWidth: 760, minHeight: 500)
         .onAppear {
             model.refreshDomainStatus()
             model.refreshShareLinks()
@@ -338,6 +338,14 @@ struct SettingsView: View {
         return L10n.t("永久", "Permanent")
     }
 
+    private func ownLinkPermissions(_ link: OwnedShareLink) -> String {
+        var parts: [String] = []
+        if link.allowsPreview { parts.append(L10n.t("预览", "Preview")) }
+        if link.allowsDownload { parts.append(L10n.t("下载", "Download")) }
+        if link.allowsUpload { parts.append(L10n.t("上传", "Upload")) }
+        return parts.isEmpty ? L10n.t("仅查看", "View only") : parts.joined(separator: " · ")
+    }
+
     private var ownLinksSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -395,6 +403,7 @@ struct SettingsView: View {
                     HStack(spacing: 12) {
                         Text(L10n.t("名称", "Name")).frame(maxWidth: .infinity, alignment: .leading)
                         Text(L10n.t("标题", "Title")).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(L10n.t("权限", "Permissions")).frame(width: 128, alignment: .leading)
                         Text(L10n.t("有效期", "Expires")).frame(width: 96, alignment: .leading)
                         Text(L10n.t("访问", "Visits")).frame(width: 56, alignment: .trailing)
                         Text("").frame(width: 96, alignment: .trailing)
@@ -424,6 +433,16 @@ struct SettingsView: View {
                                     SecureField(L10n.t("提取码（留空无）", "Code (empty = none)"), text: $model.editOwnLinkPassword)
                                         .textFieldStyle(.roundedBorder)
                                         .frame(width: 140)
+                                }
+                                HStack(spacing: 12) {
+                                    Text(L10n.t("权限", "Permissions"))
+                                        .foregroundColor(.secondary)
+                                    Toggle(L10n.t("预览", "Preview"), isOn: $model.editOwnLinkAllowPreview)
+                                    Toggle(L10n.t("下载", "Download"), isOn: $model.editOwnLinkAllowDownload)
+                                    if link.isDir {
+                                        Toggle(L10n.t("上传", "Upload"), isOn: $model.editOwnLinkAllowUpload)
+                                    }
+                                    Spacer()
                                 }
                                 HStack(spacing: 8) {
                                     Button(L10n.t("保存", "Save")) {
@@ -472,6 +491,13 @@ struct SettingsView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .help(link.url)
+
+                                Text(ownLinkPermissions(link))
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(width: 128, alignment: .leading)
 
                                 Text(ownLinkExpiry(link))
                                     .font(.callout)

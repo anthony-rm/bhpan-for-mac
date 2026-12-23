@@ -604,6 +604,17 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
 
+## v0.9.3 — show and edit permissions on shared links (2026-12-23)
+
+- `OwnedShareLink` stores `allow` parsed from the server list (`link_configs.allow`),
+  with `allowsPreview/allowsDownload/allowsUpload` helpers (upload = `create` + `modify`);
+  Settings share table now has a 权限 / Permissions column (预览 · 下载 · 上传 or 仅查看)
+  and the inline editor has Preview/Download/Upload toggles for folders; Save sends them
+  via `updateShareLink` (`item.allow`) and updates the local record.
+- Live verified: temp file share created with preview+download → PUT changed allow to
+  download only → own list reflected `["display","download"]` → link deleted and file
+  removed. 98 tests; build 0.9.3.
+
 ## v0.9.2 — native app labels in share dialog (2026-12-23)
 
 - Share dialog labels now reuse the native app wording: 到期 / Expires, 提取码（可选） /

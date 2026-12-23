@@ -250,6 +250,7 @@ public actor BHPanClient: RemoteAPI {
             for cfg in configs {
                 guard let id = cfg["id"] as? String else { continue }
                 let password = cfg["password"] as? String
+                let allow = cfg["allow"] as? [String]
                 let createdAt = ShareLinkParsing.date(cfg["created_at"] as? String)?.timeIntervalSince1970
                     ?? Date().timeIntervalSince1970
                 links.append(OwnedShareLink(
@@ -259,6 +260,7 @@ public actor BHPanClient: RemoteAPI {
                     docid: docid.isEmpty ? nil : docid,
                     isDir: isDir,
                     path: path.isEmpty ? nil : path,
+                    allow: allow,
                     expiresAt: cfg["expires_at"] as? String,
                     password: (password?.isEmpty ?? true) ? nil : password,
                     createdAt: createdAt,
@@ -317,12 +319,13 @@ public actor BHPanClient: RemoteAPI {
         struct Response: Decodable { let id: String }
         let id = try JSONDecoder().decode(Response.self, from: data).id
         return OwnedShareLink(id: id, title: title, url: OwnedShareLink.normalizedURL(id: id, server: session.server),
-                              docid: docid, isDir: isDir, expiresAt: expires, password: password,
-                              accessedTimes: 0, limitedTimes: limitedTimes)
+                              docid: docid, isDir: isDir, allow: allow, expiresAt: expires,
+                              password: password, accessedTimes: 0, limitedTimes: limitedTimes)
     }
 
-    /// Updates title / expiry / extraction code (empty password clears it). Server returns 204.
-    public func updateShareLink(id: String, title: String, expiresAt: Date?, password: String?) async throws {
+    /// Updates title / expiry / extraction code / permissions (empty password clears it). Server returns 204.
+    public func updateShareLink(id: String, title: String, expiresAt: Date?, password: String?,
+                                allow: [String] = ["display", "preview", "download"]) async throws {
         let never = "1970-01-01T08:00:00+08:00"
         var expires = never
         if let expiresAt {
@@ -333,7 +336,7 @@ public actor BHPanClient: RemoteAPI {
             expires = formatter.string(from: expiresAt)
         }
         let body: [String: Any] = [
-            "item": ["allow": ["display", "preview", "download"]],
+            "item": ["allow": allow],
             "title": title,
             "expires_at": expires,
             "password": password ?? "",

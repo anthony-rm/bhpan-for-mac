@@ -15,7 +15,7 @@ A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDri
 - **Search**: system search (Spotlight/Finder search across accounts) through `NSFileProviderSearching` on macOS 26+ (the domain sets `supportsStringSearchRequest`; results come from the ecosearch index and are cached as provider items so they can be opened/downloaded), a menu-bar **搜索… / Search…** window (click a result to open it in the web client), and `bhpan search <keyword>` / `bhpan url <path>` from the terminal.
 - **Transfer centre**: menu-bar icon switches to download/upload arrows with a transfer count tooltip, the menu lists active and failed transfers; active downloads/uploads can be cancelled from Settings (the extension polls `cancel-requests.json` and aborts the URL session; cancelled entries show as 已取消), failed downloads offer **重试 / Retry**, and long (≥ 4 MB or ≥ 3 s) or failed (non-cancelled) transfers post a macOS notification once allowed.
 - **Favourites / quick locations**: items starred with **添加到收藏** appear at the top of the menu-bar menu and in Settings (click to reveal in Finder); `bhpan fav` manages them from the terminal.
-- **Own share links**: Settings → **我的分享链接** lists all active server-side anonymous links (including ones created in the web client) from `GET /api/doc-share/v1/docs-shared-with-anyone` (paginated), synced into `owned-links.json`; create/edit/revoke from Settings or `bhpan share list|ls|edit|rm`.
+- **Own share links**: Settings → **我的分享链接** lists all active server-side anonymous links (including ones created in the web client) from `GET /api/doc-share/v1/docs-shared-with-anyone` (paginated), synced into `owned-links.json`; shows each link's permissions (预览 / 下载 / 上传, or 仅查看) and edits them with title/expiry/code via `PUT /shared-link/v1/document/anonymous/{id}`; create/edit/revoke from Settings or `bhpan share list|ls|edit|rm`.
 - **Version history**: Finder action **版本历史** opens the app window listing server revisions with one-click Restore; `bhpan revisions <path>` and `bhpan restore <path> <n|rev>` do the same from the terminal (subject to the server's version-retention policy).
 - **Onboarding + settings, 中文 / English** (follows the system, switchable in Settings): sign in → enable the Finder location, with exact step-by-step instructions for the System Settings switch.
 - **Live dashboard** (updates every second, no restart): Finder-location enabled state, drive quota (used / allocated from `/quota/user`), current downloads/uploads and the last transfers, downloaded files & bytes on disk, metadata cache size, disk free space, session expiry, version, offline list (count/size, Show, Remove Offline) and **清理已下载缓存 / Clear Downloaded Cache** (evicts non-pinned cached files).
@@ -81,7 +81,7 @@ Mirror sync (optional, off by default) keeps the original conflict-copy behaviou
 
 ```bash
 ./scripts/verify.sh            # module boundaries + swift build + swift test (98 tests)
-./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.9.2.zip
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.9.3.zip
 ./scripts/build_app.sh --launch
 ```
 

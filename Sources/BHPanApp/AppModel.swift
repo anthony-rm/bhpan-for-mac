@@ -49,6 +49,9 @@ final class AppModel: ObservableObject {
     @Published var editOwnLinkTitle = ""
     @Published var editOwnLinkExpires = ""
     @Published var editOwnLinkPassword = ""
+    @Published var editOwnLinkAllowPreview = true
+    @Published var editOwnLinkAllowDownload = true
+    @Published var editOwnLinkAllowUpload = false
     @Published var favorites: [FavoriteItem] = []
     @Published var pins: [PinRecord] = []
     @Published var offlineFiles: Int = 0
@@ -653,6 +656,9 @@ final class AppModel: ObservableObject {
         formatter.dateFormat = "yyyy-MM-dd"
         editOwnLinkExpires = link.expiresDate.map { formatter.string(from: $0) } ?? ""
         editOwnLinkPassword = link.password ?? ""
+        editOwnLinkAllowPreview = link.allowsPreview
+        editOwnLinkAllowDownload = link.allowsDownload
+        editOwnLinkAllowUpload = link.allowsUpload
     }
 
     func cancelOwnLinkEdit() {
@@ -682,10 +688,21 @@ final class AppModel: ObservableObject {
             expiry = day.addingTimeInterval(86399)
         }
         let password = editOwnLinkPassword.isEmpty ? nil : editOwnLinkPassword
+        let editingLink = ownedLinks.first { $0.id == id }
+        let allowUpload = (editingLink?.isDir ?? false) && editOwnLinkAllowUpload
+        guard editOwnLinkAllowPreview || editOwnLinkAllowDownload || allowUpload else {
+            ownLinkMessage = L10n.t("至少选择一项权限", "Select at least one access option")
+            ownLinkMessageIsError = true
+            return
+        }
+        var allow = ["display"]
+        if editOwnLinkAllowPreview { allow.append("preview") }
+        if editOwnLinkAllowDownload { allow.append("download") }
+        if allowUpload { allow.append(contentsOf: ["create", "modify"]) }
         do {
             let api = client ?? BHPanClient(session: session, store: sessionStore)
             client = api
-            try await api.updateShareLink(id: id, title: title, expiresAt: expiry, password: password)
+            try await api.updateShareLink(id: id, title: title, expiresAt: expiry, password: password, allow: allow)
             let utc = DateFormatter()
             utc.locale = Locale(identifier: "en_US_POSIX")
             utc.timeZone = TimeZone(identifier: "UTC")
@@ -695,6 +712,7 @@ final class AppModel: ObservableObject {
                 updated[index].title = title
                 updated[index].expiresAt = expiry.map { utc.string(from: $0) } ?? "1970-01-01T08:00:00+08:00"
                 updated[index].password = password
+                updated[index].allow = allow
                 ownedLinks = updated
                 try? ownedLinkStore.save(updated)
             }
