@@ -604,6 +604,14 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
 
+## v0.9.1 — upload permission for folder shares (2026-12-23)
+
+- The web share form's Upload permission maps to allow entries `create` + `modify`
+  (plus `display`), not `upload` (API rejects `upload` with 400 invalid item perms).
+  Added `allowUpload` to `ShareModel`, a 上传 / Upload toggle shown for folders, at least
+  one access option required; verified API accepts `["display","preview","download","create","modify"]`
+  on a temporary folder share (201, delete 204, probe folder cleaned up). 98 tests; build 0.9.1.
+
 ## v0.9.0 — share directly from Finder (2026-12-23)
 
 - New Finder custom action **分享… / Share…** (`com.anthonyrm.bhpan.action.share`,

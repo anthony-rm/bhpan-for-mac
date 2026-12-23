@@ -1,12 +1,12 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.9.0)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.9.1)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.9.0 (Share… Finder action + share dialog).
+2. `git log --oneline -5` → HEAD: v0.9.1 (upload permission in folder share dialog).
 3. `./scripts/verify.sh` (98 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.9.0.zip`.
+   `dist/BHPan-0.9.1.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,

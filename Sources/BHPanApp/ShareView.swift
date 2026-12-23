@@ -33,6 +33,7 @@ final class ShareModel: ObservableObject {
     @Published var password = ""
     @Published var allowPreview = true
     @Published var allowDownload = true
+    @Published var allowUpload = false
     @Published var limitVisits = false
     @Published var maxVisits = "10"
     @Published var busy = false
@@ -113,6 +114,14 @@ final class ShareModel: ObservableObject {
         var allow = ["display"]
         if allowPreview { allow.append("preview") }
         if allowDownload { allow.append("download") }
+        if isDir && allowUpload {
+            allow.append(contentsOf: ["create", "modify"])
+        }
+        guard allowPreview || allowDownload || (isDir && allowUpload) else {
+            message = L10n.t("至少选择一项权限", "Select at least one access option")
+            messageIsError = true
+            return
+        }
         busy = true
         message = nil
         messageIsError = false
@@ -242,6 +251,10 @@ struct ShareView: View {
                     .foregroundColor(.secondary)
                 Toggle(L10n.t("预览", "Preview"), isOn: $model.allowPreview)
                 Toggle(L10n.t("下载", "Download"), isOn: $model.allowDownload)
+                if model.isDir {
+                    Toggle(L10n.t("上传", "Upload"), isOn: $model.allowUpload)
+                        .help(L10n.t("匿名访问者可以上传文件到该文件夹", "Anonymous visitors can upload files to this folder"))
+                }
             }
 
             HStack(alignment: .center, spacing: 10) {
