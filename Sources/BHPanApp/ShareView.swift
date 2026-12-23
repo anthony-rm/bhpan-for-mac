@@ -215,7 +215,7 @@ struct ShareView: View {
             }
 
             HStack(alignment: .center, spacing: 10) {
-                Text(L10n.t("有效期", "Expires"))
+                Text(L10n.t("到期", "Expires"))
                     .frame(width: 72, alignment: .leading)
                     .foregroundColor(.secondary)
                 VStack(alignment: .leading, spacing: 8) {
@@ -238,7 +238,7 @@ struct ShareView: View {
                 Text(L10n.t("提取码", "Code"))
                     .frame(width: 72, alignment: .leading)
                     .foregroundColor(.secondary)
-                TextField(L10n.t("留空表示无提取码", "Leave empty for no code"), text: $model.password)
+                TextField(L10n.t("提取码（可选）", "Code (optional)"), text: $model.password)
                     .textFieldStyle(.roundedBorder)
                 Button(L10n.t("随机", "Random")) {
                     model.generatePassword()
@@ -246,7 +246,7 @@ struct ShareView: View {
             }
 
             HStack(alignment: .center, spacing: 10) {
-                Text(L10n.t("权限", "Access"))
+                Text(L10n.t("权限", "Permissions"))
                     .frame(width: 72, alignment: .leading)
                     .foregroundColor(.secondary)
                 Toggle(L10n.t("预览", "Preview"), isOn: $model.allowPreview)
@@ -258,10 +258,10 @@ struct ShareView: View {
             }
 
             HStack(alignment: .center, spacing: 10) {
-                Text(L10n.t("访问", "Visits"))
+                Text(L10n.t("访问次数", "Visits"))
                     .frame(width: 72, alignment: .leading)
                     .foregroundColor(.secondary)
-                Toggle(L10n.t("限制次数", "Limit visits"), isOn: $model.limitVisits)
+                Toggle(L10n.t("限制访问次数", "Limit visits"), isOn: $model.limitVisits)
                 if model.limitVisits {
                     TextField("10", text: $model.maxVisits)
                         .textFieldStyle(.roundedBorder)
@@ -283,7 +283,7 @@ struct ShareView: View {
                 Button(L10n.t("取消", "Cancel")) {
                     model.onClose?()
                 }
-                Button(L10n.t("创建分享链接", "Create Share Link")) {
+                Button(L10n.t("创建", "Create")) {
                     Task { await model.create() }
                 }
                 .keyboardShortcut(.defaultAction)

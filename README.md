@@ -81,7 +81,7 @@ Mirror sync (optional, off by default) keeps the original conflict-copy behaviou
 
 ```bash
 ./scripts/verify.sh            # module boundaries + swift build + swift test (98 tests)
-./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.9.1.zip
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.9.2.zip
 ./scripts/build_app.sh --launch
 ```
 

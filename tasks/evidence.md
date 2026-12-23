@@ -604,6 +604,12 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
 
+## v0.9.2 — native app labels in share dialog (2026-12-23)
+
+- Share dialog labels now reuse the native app wording: 到期 / Expires, 提取码（可选） /
+  Code (optional), 权限 / Permissions, 访问次数 / Visits, 限制访问次数 / Limit visits,
+  and 创建 / Create. 98 tests; build 0.9.2.
+
 ## v0.9.1 — upload permission for folder shares (2026-12-23)
 
 - The web share form's Upload permission maps to allow entries `create` + `modify`
