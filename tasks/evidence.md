@@ -480,3 +480,17 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   observer `didEnumerate(_:)`, finish via `finishEnumerating(upTo:)`/`finishEnumeratingWithError`.
   Full Spotlight/Finder UI query not headlessly verifiable (needs the system search UI).
 - 94 tests in 5 suites (owned-link access count persistence added); build 0.7.0.
+
+## v0.7.1 — version history window from Finder (2026-12-23)
+
+- New Finder action `com.anthonyrm.bhpan.action.versions` (ACTION_VERSIONS 版本历史 /
+  Version History), activation via `userInfo.canVersions` (files only, non-link, non-empty
+  docid). `performAction` checks the same guard and enqueues `ActionRequest(kind: .versions,
+  payload: itemIdentifier)` in `action-queue.json`.
+- App: `AppModel.drainPendingActions` routes `.versions` to `onVersionsRequested`;
+  `AppDelegate.showVersions` opens a resizable window with `VersionsView`/`RevisionsModel`
+  (resolves the record from `metadata.json`, lists `BHPanClient.revisions`, Restore calls
+  `restoreRevision` then reloads + signals the item; progress/error message inline).
+- Info.plist now has 10 actions, plutil-validated; 94 tests in 5 suites; build 0.7.1.
+  UI window itself not opened headlessly (user consent rule); API path already live-verified
+  via CLI restore earlier.

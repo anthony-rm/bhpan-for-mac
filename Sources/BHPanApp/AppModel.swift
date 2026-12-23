@@ -80,6 +80,7 @@ final class AppModel: ObservableObject {
     var onNeedsLogin: (() -> Void)?
     var onLoggedIn: (() -> Void)?
     var onOnboardingFinished: (() -> Void)?
+    var onVersionsRequested: ((String) -> Void)?
 
     init() {
         let paths = BHPanPaths.standard()
@@ -188,6 +189,8 @@ final class AppModel: ObservableObject {
                 if let url = URL(string: request.payload) { NSWorkspace.shared.open(url) }
             case .copy:
                 copyText(request.payload)
+            case .versions:
+                onVersionsRequested?(request.payload)
             }
         }
     }

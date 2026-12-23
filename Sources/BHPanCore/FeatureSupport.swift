@@ -244,6 +244,7 @@ public struct ActionRequest: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case open
         case copy
+        case versions
     }
 
     public var kind: Kind

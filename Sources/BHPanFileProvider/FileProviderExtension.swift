@@ -16,6 +16,7 @@ enum FPAction {
     static let openWeb = "com.anthonyrm.bhpan.action.openWeb"
     static let copyLink = "com.anthonyrm.bhpan.action.copyLink"
     static let refresh = "com.anthonyrm.bhpan.action.refresh"
+    static let versions = "com.anthonyrm.bhpan.action.versions"
 }
 
 func fpMapError(_ error: Error) -> Error {
@@ -121,18 +122,19 @@ final class BHPanItem: NSObject, NSFileProviderItem {
     }
 
     var userInfo: [AnyHashable: Any]? {
+        let canVersions = !record.isDir && !record.readOnly && !record.docid.isEmpty
         if record.kind == .category {
             return ["canDownload": false, "canEvict": false, "canPin": false, "canRefresh": true,
-                    "canFavorite": false, "canOpenWeb": false, "canCopyLink": false]
+                    "canFavorite": false, "canOpenWeb": false, "canCopyLink": false, "canVersions": false]
         }
         let isLink = FinderIdentifiers.linkID(fromSubscription: record.id) != nil
             || FinderIdentifiers.linkID(fromContent: record.id) != nil
         if isLink {
             return ["canDownload": true, "canEvict": true, "canPin": false, "canRefresh": true,
-                    "canFavorite": true, "canOpenWeb": true, "canCopyLink": true]
+                    "canFavorite": true, "canOpenWeb": true, "canCopyLink": true, "canVersions": false]
         }
         return ["canDownload": true, "canEvict": true, "canPin": true, "canRefresh": true,
-                "canFavorite": true, "canOpenWeb": true, "canCopyLink": true]
+                "canFavorite": true, "canOpenWeb": true, "canCopyLink": true, "canVersions": canVersions]
     }
 }
 
@@ -1038,6 +1040,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                         }
                         for container in containers {
                             await signal(manager: manager, container)
+                        }
+                    case FPAction.versions:
+                        if let record = try? await backend.record(for: key), !record.isDir, !record.readOnly, !record.docid.isEmpty {
+                            ActionQueueStore(paths: backend.paths).enqueue(ActionRequest(kind: .versions, payload: key))
                         }
                     case FPAction.favoriteAdd:
                         _ = try await backend.addFavorite(identifier: key)

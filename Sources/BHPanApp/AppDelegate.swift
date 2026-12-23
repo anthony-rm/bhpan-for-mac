@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var searchWindow: NSWindow?
+    private var versionsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.makeMainMenu()
@@ -25,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         model.onLoggedIn = { [weak self] in self?.refreshStatusItem() }
         model.onOnboardingFinished = { [weak self] in self?.closeOnboarding() }
         model.onStatusChange = { [weak self] in self?.refreshStatusItem() }
+        model.onVersionsRequested = { [weak self] identifier in self?.showVersions(identifier) }
         model.start()
         refreshStatusItem()
 
@@ -191,6 +193,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             searchWindow = window
         }
         searchWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func showVersions(_ identifier: String) {
+        let model = RevisionsModel(identifier: identifier)
+        if versionsWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
+                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: 460, height: 300)
+            window.center()
+            versionsWindow = window
+        }
+        versionsWindow?.title = L10n.t("版本历史", "Version History")
+        versionsWindow?.contentView = NSHostingView(rootView: VersionsView(model: model))
+        versionsWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
