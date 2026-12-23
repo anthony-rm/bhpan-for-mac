@@ -195,6 +195,21 @@ public struct PinRecord: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Offline coverage: a direct pin covers its own docid; a pinned folder also covers
+/// every descendant path. efast docids are path-based, so prefix matching works.
+public enum OfflinePolicy {
+    public static func directPin(docid: String, pins: [PinRecord]) -> Bool {
+        !docid.isEmpty && pins.contains { $0.docid == docid }
+    }
+
+    public static func covers(docid: String, pins: [PinRecord]) -> Bool {
+        guard !docid.isEmpty else { return false }
+        return pins.contains { pin in
+            pin.docid == docid || (pin.isDir && docid.hasPrefix(pin.docid + "/"))
+        }
+    }
+}
+
 public final class PinStore: @unchecked Sendable {
     private struct File: Codable {
         var version: Int = 1
@@ -232,9 +247,7 @@ public final class PinStore: @unchecked Sendable {
     }
 
     public func contains(docid: String) -> Bool {
-        load().contains { pin in
-            pin.docid == docid || (!pin.isDir ? false : docid.hasPrefix(pin.docid + "/"))
-        }
+        OfflinePolicy.covers(docid: docid, pins: load())
     }
 }
 

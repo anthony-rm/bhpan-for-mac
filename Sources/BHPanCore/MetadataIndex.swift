@@ -89,13 +89,18 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
     public var rev: String
     public var modified: Double
     public var created: Double
+    /// Covered by an offline pin (directly or via a pinned ancestor folder).
+    public var offline: Bool
+    /// Directly pinned (a "取消离线" action applies to this exact item).
+    public var pinned: Bool
     public var kind: FinderItemKind
     public var category: String?
     /// Share-link content is read-only in Finder (no writes back to the link).
     public var readOnly: Bool
 
     public init(id: String, parentId: String, docid: String = "", name: String, isDir: Bool, size: Int64, rev: String,
-                modified: Double, created: Double = 0, kind: FinderItemKind, category: String? = nil, readOnly: Bool = false) {
+                modified: Double, created: Double = 0, offline: Bool = false, pinned: Bool = false,
+                kind: FinderItemKind, category: String? = nil, readOnly: Bool = false) {
         self.id = id
         self.parentId = parentId
         self.docid = docid
@@ -105,13 +110,15 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
         self.rev = rev
         self.modified = modified
         self.created = created
+        self.offline = offline
+        self.pinned = pinned
         self.kind = kind
         self.category = category
         self.readOnly = readOnly
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, parentId, docid, name, isDir, size, rev, modified, created, kind, category, readOnly
+        case id, parentId, docid, name, isDir, size, rev, modified, created, offline, pinned, kind, category, readOnly
     }
 
     public init(from decoder: Decoder) throws {
@@ -127,6 +134,8 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
         rev = try c.decode(String.self, forKey: .rev)
         modified = try c.decode(Double.self, forKey: .modified)
         created = try c.decodeIfPresent(Double.self, forKey: .created) ?? 0
+        offline = try c.decodeIfPresent(Bool.self, forKey: .offline) ?? false
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         kind = try c.decode(FinderItemKind.self, forKey: .kind)
         category = try c.decodeIfPresent(String.self, forKey: .category)
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false

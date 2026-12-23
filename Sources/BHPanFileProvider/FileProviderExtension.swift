@@ -117,28 +117,34 @@ final class BHPanItem: NSObject, NSFileProviderItem {
 
     var itemVersion: NSFileProviderItemVersion {
         let content = Data((record.rev.isEmpty ? "0" : record.rev).utf8)
-        let metadata = Data("\(record.rev)|\(record.name)|\(record.parentId)|\(record.isDir ? "d" : "f")|\(record.modified)|\(record.created)".utf8)
+        let metadata = Data("\(record.rev)|\(record.name)|\(record.parentId)|\(record.isDir ? "d" : "f")|\(record.modified)|\(record.created)|\(record.offline ? "o" : "-")|\(record.pinned ? "p" : "-")".utf8)
         return NSFileProviderItemVersion(contentVersion: content, metadataVersion: metadata)
     }
 
     var contentPolicy: NSFileProviderContentPolicy {
-        .downloadLazily
+        if record.offline && !record.readOnly {
+            return .downloadEagerlyAndKeepDownloaded
+        }
+        return .downloadLazily
     }
 
     var userInfo: [AnyHashable: Any]? {
         let canVersions = !record.isDir && !record.readOnly && !record.docid.isEmpty
         if record.kind == .category {
-            return ["canDownload": false, "canEvict": false, "canPin": false, "canRefresh": true,
+            return ["canDownload": false, "canEvict": false, "canPin": false, "canUnpin": false, "canRefresh": true,
                     "canFavorite": false, "canOpenWeb": false, "canCopyLink": false, "canVersions": false]
         }
         let isLink = FinderIdentifiers.linkID(fromSubscription: record.id) != nil
             || FinderIdentifiers.linkID(fromContent: record.id) != nil
         if isLink {
-            return ["canDownload": true, "canEvict": true, "canPin": false, "canRefresh": true,
+            return ["canDownload": true, "canEvict": true, "canPin": false, "canUnpin": false, "canRefresh": true,
                     "canFavorite": true, "canOpenWeb": true, "canCopyLink": true, "canVersions": false]
         }
-        return ["canDownload": true, "canEvict": true, "canPin": true, "canRefresh": true,
-                "canFavorite": true, "canOpenWeb": true, "canCopyLink": true, "canVersions": canVersions]
+        let pinable = !record.readOnly && !record.docid.isEmpty
+        return ["canDownload": true, "canEvict": !record.offline,
+                "canPin": pinable && !record.offline, "canUnpin": record.pinned && pinable,
+                "canRefresh": true, "canFavorite": true, "canOpenWeb": true, "canCopyLink": true,
+                "canVersions": canVersions]
     }
 }
 
@@ -256,8 +262,28 @@ actor FileProviderBackend {
             || FinderIdentifiers.linkID(fromContent: identifier) != nil
     }
 
+    private func applyOfflineFlags(_ record: FinderItemRecord, pins: [PinRecord]) -> FinderItemRecord {
+        var record = record
+        let pinable = !record.readOnly && !record.docid.isEmpty && record.kind != .category
+        record.pinned = pinable && OfflinePolicy.directPin(docid: record.docid, pins: pins)
+        record.offline = pinable && OfflinePolicy.covers(docid: record.docid, pins: pins)
+        return record
+    }
+
+    func offline(identifier: String) async -> Bool {
+        guard let record = try? await record(for: identifier) else { return false }
+        return record.offline
+    }
+
     /// Refresh the cached children of a container (root, category, library or folder).
     func children(of container: String) async throws -> [FinderItemRecord] {
+        let pins = PinStore(paths: paths).load()
+        let records = try await rawChildren(of: container).map { applyOfflineFlags($0, pins: pins) }
+        await index.set(records)
+        return records
+    }
+
+    private func rawChildren(of container: String) async throws -> [FinderItemRecord] {
         if container == FinderIdentifiers.root {
             let links = shareLinkStore.load()
             var records = LibraryCategory.allCases.map(FinderItemRecord.categoryRecord)
@@ -343,6 +369,11 @@ actor FileProviderBackend {
     }
 
     func record(for identifier: String) async throws -> FinderItemRecord? {
+        guard let record = try await rawRecord(for: identifier) else { return nil }
+        return applyOfflineFlags(record, pins: PinStore(paths: paths).load())
+    }
+
+    private func rawRecord(for identifier: String) async throws -> FinderItemRecord? {
         if identifier == FinderIdentifiers.root {
             return nil
         }
@@ -493,6 +524,7 @@ actor FileProviderBackend {
                                           docid: docid, name: name, isDir: true, size: -1,
                                           rev: "", modified: Date().timeIntervalSince1970, kind: .folder)
             record = await stabilized(record)
+            record = applyOfflineFlags(record, pins: PinStore(paths: paths).load())
             await index.set([record])
             await index.save()
             return record
@@ -517,6 +549,7 @@ actor FileProviderBackend {
                                       docid: uploaded.docid, name: name, isDir: false, size: uploaded.size,
                                       rev: uploaded.rev, modified: Date().timeIntervalSince1970, kind: .file)
         record = await stabilized(record)
+        record = applyOfflineFlags(record, pins: PinStore(paths: paths).load())
         await index.set([record])
         await index.save()
         return record
@@ -1043,20 +1076,24 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                         await backend.removeFavorite(identifier: key)
                     case FPAction.pin:
                         _ = try await backend.addPin(identifier: key)
+                        await signalOfflineChange(manager: manager, key: key)
                         let files = try await backend.fileIdentifiers(inSubtreeOf: key)
                         for fileId in files {
                             try? await requestDownload(manager: manager, identifier: fileId)
                         }
                     case FPAction.unpin:
                         await backend.removePin(identifier: key)
+                        await signalOfflineChange(manager: manager, key: key)
                     case FPAction.download:
                         let files = try await backend.fileIdentifiers(inSubtreeOf: key)
                         for fileId in files {
                             try await requestDownload(manager: manager, identifier: fileId)
                         }
                     case FPAction.evict:
+                        if await backend.offline(identifier: key) { break }
                         let files = try await backend.fileIdentifiers(inSubtreeOf: key)
                         for fileId in files {
+                            if await backend.offline(identifier: fileId) { continue }
                             try await evict(manager: manager, identifier: fileId)
                         }
                     default:
@@ -1070,6 +1107,19 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             }
         }
         return progress
+    }
+
+    private func signalOfflineChange(manager: NSFileProviderManager, key: String) async {
+        await self.signal(manager: manager, .workingSet)
+        guard let record = try? await backend.record(for: key) else {
+            await self.signal(manager: manager, NSFileProviderItemIdentifier(key))
+            return
+        }
+        if record.isDir {
+            await self.signal(manager: manager, NSFileProviderItemIdentifier(record.id))
+        }
+        let parent = record.parentId.isEmpty ? FinderIdentifiers.root : record.parentId
+        await self.signal(manager: manager, parent == FinderIdentifiers.root ? .rootContainer : NSFileProviderItemIdentifier(parent))
     }
 
     private func signal(manager: NSFileProviderManager, _ container: NSFileProviderItemIdentifier) async {

@@ -48,6 +48,8 @@ final class AppModel: ObservableObject {
     @Published var editOwnLinkPassword = ""
     @Published var favorites: [FavoriteItem] = []
     @Published var pins: [PinRecord] = []
+    @Published var offlineFiles: Int = 0
+    @Published var offlineBytes: Int64 = 0
     @Published var searchQuery = ""
     @Published var searchResults: [SearchResult] = []
     @Published var searchBusy = false
@@ -174,7 +176,13 @@ final class AppModel: ObservableObject {
         let freshFavorites = favoriteStore.load()
         if freshFavorites != favorites { favorites = freshFavorites }
         let freshPins = pinStore.load()
-        if freshPins != pins { pins = freshPins }
+        if freshPins != pins {
+            pins = freshPins
+            Task {
+                await refreshOfflineStats()
+                FinderLocation.signalChange(extra: await pinnedContainerIds())
+            }
+        }
         let freshLinks = ownedLinkStore.load()
         if freshLinks != ownedLinks { ownedLinks = freshLinks }
     }
@@ -251,6 +259,34 @@ final class AppModel: ObservableObject {
         let index = MetadataIndex(fileURL: paths.metadataFile)
         let stats = await CacheAnalyzer.analyze(index: index, locationRoot: root, metadataFile: paths.metadataFile)
         cacheStats = stats
+        await refreshOfflineStats()
+    }
+
+    func refreshOfflineStats() async {
+        let pinsNow = pinStore.load()
+        let index = MetadataIndex(fileURL: paths.metadataFile)
+        let records = await index.allRecords()
+        var files = 0
+        var bytes: Int64 = 0
+        for record in records where record.kind == .file && !record.readOnly
+            && OfflinePolicy.covers(docid: record.docid, pins: pinsNow) {
+            files += 1
+            bytes += max(record.size, 0)
+        }
+        offlineFiles = files
+        offlineBytes = bytes
+    }
+
+    private func pinnedContainerIds() async -> [String] {
+        let index = MetadataIndex(fileURL: paths.metadataFile)
+        var ids: [String] = []
+        for pin in pinStore.load() {
+            ids.append(pin.id)
+            if let record = await index.record(pin.id), !record.parentId.isEmpty {
+                ids.append(record.parentId)
+            }
+        }
+        return ids
     }
 
     func refreshDiskSpace() {
@@ -327,6 +363,8 @@ final class AppModel: ObservableObject {
         libraries = []
         quota = nil
         cacheStats = nil
+        offlineFiles = 0
+        offlineBytes = 0
         activity = ActivityState()
         if oldSession != nil {
             Task { await FinderLocation.remove(); await MainActor.run { self.refreshDomainStatus() } }
@@ -343,7 +381,8 @@ final class AppModel: ObservableObject {
         }
         client = BHPanClient(session: session, store: sessionStore)
         await refreshLibraries()
-        FinderLocation.signalChange(extra: LibraryCategory.allCases.map { FinderIdentifiers.category($0) } + libraries.map(\.id))
+        let pinExtras = await pinnedContainerIds()
+        FinderLocation.signalChange(extra: LibraryCategory.allCases.map { FinderIdentifiers.category($0) } + libraries.map(\.id) + pinExtras)
         do {
             _ = try await FinderLocation.addIfNeeded()
         } catch {
@@ -675,8 +714,29 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func revealPin(_ pin: PinRecord) {
+        Task {
+            if let url = await FinderLocation.visibleURL(for: pin.id) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return
+            }
+            if let url = WebURL.item(docid: pin.docid, isDir: pin.isDir, server: session?.server ?? AuthFlow.defaultServer) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
     func removePin(_ pin: PinRecord) {
         pins = (try? pinStore.remove(id: pin.id)) ?? pins.filter { $0.id != pin.id }
+        Task {
+            let index = MetadataIndex(fileURL: paths.metadataFile)
+            if let record = await index.record(pin.id), !record.parentId.isEmpty {
+                FinderLocation.signalChange(extra: [record.parentId, pin.id])
+            } else {
+                FinderLocation.signalChange(extra: [pin.id])
+            }
+            await refreshOfflineStats()
+        }
     }
 
     func retryTransfer(_ record: TransferRecord) {

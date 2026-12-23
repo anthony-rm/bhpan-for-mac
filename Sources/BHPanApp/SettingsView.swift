@@ -189,21 +189,30 @@ struct SettingsView: View {
                 }
             }
             if !model.pins.isEmpty {
+                statRow(L10n.t("离线内容", "Offline"),
+                        "\(model.offlineFiles) \(L10n.t("个文件", "files")) · \(Fmt.bytes(model.offlineBytes))")
                 ForEach(model.pins) { pin in
                     HStack(spacing: 8) {
-                        Image(systemName: "pin")
+                        Image(systemName: pin.isDir ? "folder" : "doc")
                             .font(.caption)
                             .foregroundColor(.secondary)
                         Text(pin.name)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
-                        Button(L10n.t("取消离线", "Unpin")) {
+                        Button(L10n.t("显示", "Show")) {
+                            model.revealPin(pin)
+                        }
+                        Button(L10n.t("取消离线", "Remove Offline")) {
                             model.removePin(pin)
                         }
                     }
                 }
             }
+            Button(L10n.t("在 Finder 中选择离线内容…", "Choose Offline Items in Finder…")) {
+                model.openFinderLocation()
+            }
+            .controlSize(.small)
         }
     }
 

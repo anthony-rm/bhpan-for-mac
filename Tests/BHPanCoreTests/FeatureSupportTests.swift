@@ -216,4 +216,19 @@ struct FeatureSupportTests {
         let decoded = try JSONDecoder().decode(TransferRecord.self, from: encoded)
         #expect(decoded.itemIdentifier == "gns:B")
     }
+
+    @Test func offlinePolicyCoversPinnedFilesAndFolderDescendants() {
+        let folder = PinRecord(id: "gns:F", name: "Docs", docid: "gns://LIB/DOCS", isDir: true)
+        let file = PinRecord(id: "gns:A", name: "a.txt", docid: "gns://LIB/A", isDir: false)
+        let pins = [folder, file]
+        #expect(OfflinePolicy.directPin(docid: "gns://LIB/DOCS", pins: pins))
+        #expect(OfflinePolicy.covers(docid: "gns://LIB/DOCS", pins: pins))
+        #expect(OfflinePolicy.covers(docid: "gns://LIB/DOCS/sub/deep.txt", pins: pins))
+        #expect(!OfflinePolicy.directPin(docid: "gns://LIB/DOCS/sub/deep.txt", pins: pins))
+        #expect(OfflinePolicy.directPin(docid: "gns://LIB/A", pins: pins))
+        #expect(OfflinePolicy.covers(docid: "gns://LIB/A", pins: pins))
+        #expect(!OfflinePolicy.covers(docid: "gns://LIB/AB", pins: pins))
+        #expect(!OfflinePolicy.covers(docid: "gns://LIB/OTHER", pins: pins))
+        #expect(!OfflinePolicy.covers(docid: "", pins: pins))
+    }
 }

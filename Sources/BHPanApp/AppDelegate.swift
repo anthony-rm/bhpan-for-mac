@@ -129,6 +129,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 menu.addItem(entry)
             }
         }
+        if !model.pins.isEmpty {
+            menu.addItem(.separator())
+            let header = NSMenuItem(title: L10n.t("离线", "Offline"), action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            for (index, pin) in model.pins.enumerated() {
+                let entry = item(pin.name, #selector(pinClicked(_:)))
+                entry.tag = index
+                entry.image = NSImage(systemSymbolName: pin.isDir ? "folder.fill" : "doc.fill", accessibilityDescription: nil)
+                menu.addItem(entry)
+            }
+        }
         menu.addItem(.separator())
         if model.session == nil {
             menu.addItem(item(L10n.t("登录…", "Sign in…"), #selector(showLogin)))
@@ -175,6 +187,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     @objc private func favoriteClicked(_ sender: NSMenuItem) {
         guard sender.tag >= 0, sender.tag < model.favorites.count else { return }
         model.revealFavorite(model.favorites[sender.tag])
+    }
+
+    @objc private func pinClicked(_ sender: NSMenuItem) {
+        guard sender.tag >= 0, sender.tag < model.pins.count else { return }
+        model.revealPin(model.pins[sender.tag])
     }
 
     @objc private func uploadFolder() {

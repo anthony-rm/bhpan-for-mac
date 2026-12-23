@@ -17,7 +17,7 @@ DIST="${ROOT}/dist"
 APP="${DIST}/BHPan.app"
 APPEX="${APP}/Contents/PlugIns/BHPanFileProvider.appex"
 SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64)
-VERSION="${VERSION:-0.7.10}"
+VERSION="${VERSION:-0.8.0}"
 APP_GROUP="group.com.anthonyrm.bhpan"
 
 fail() { echo "error: $*" >&2; exit 1; }
@@ -139,7 +139,7 @@ cat > "${APPEX}/Contents/Info.plist" <<PLIST
         <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.unpin</string>
         <key>NSExtensionFileProviderActionName</key><string>ACTION_UNPIN</string>
         <key>NSExtensionFileProviderActionActivationRule</key>
-        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canPin == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canUnpin == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
       </dict>
       <dict>
         <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.favoriteAdd</string>
@@ -188,7 +188,7 @@ cat > "${APPEX}/Contents/Resources/en.lproj/Localizable.strings" <<'STRINGS'
 "ACTION_DOWNLOAD" = "Download Now";
 "ACTION_EVICT" = "Remove Download";
 "ACTION_PIN" = "Keep Offline";
-"ACTION_UNPIN" = "Remove Offline Pin";
+"ACTION_UNPIN" = "Remove Offline";
 "ACTION_FAVORITE_ADD" = "Add to Favorites";
 "ACTION_FAVORITE_REMOVE" = "Remove from Favorites";
 "ACTION_OPEN_WEB" = "Open in Web";
@@ -199,8 +199,8 @@ STRINGS
 cat > "${APPEX}/Contents/Resources/zh-Hans.lproj/Localizable.strings" <<'STRINGS'
 "ACTION_DOWNLOAD" = "下载到本机";
 "ACTION_EVICT" = "移除本地副本";
-"ACTION_PIN" = "保持离线";
-"ACTION_UNPIN" = "取消离线标记";
+"ACTION_PIN" = "离线可用";
+"ACTION_UNPIN" = "取消离线";
 "ACTION_FAVORITE_ADD" = "添加到收藏";
 "ACTION_FAVORITE_REMOVE" = "从收藏移除";
 "ACTION_OPEN_WEB" = "在网页中打开";

@@ -93,6 +93,8 @@ struct FileProviderSupportTests {
         let record = await index.record("gns://lib/folder/OBJ1")
         #expect(record?.docid == "gns://lib/folder/OBJ1")
         #expect(record?.name == "a.txt")
+        #expect(record?.offline == false)
+        #expect(record?.pinned == false)
         #expect(await index.record(withDocidLeaf: "OBJ1")?.id == "gns://lib/folder/OBJ1")
     }
 

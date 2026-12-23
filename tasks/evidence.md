@@ -604,6 +604,27 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
 
+## v0.8.0 — offline mode: persistent downloads and offline picker (2026-12-23)
+
+- `OfflinePolicy` (Core) matches direct file pins and pinned-folder descendants by docid
+  prefix. `FinderItemRecord` now stores `offline`/`pinned` (decoded default false), and
+  the extension applies current pins in `children(of:)`/`record(for:)` so
+  `itemVersion` changes when pin state changes and `enumerateChanges` reports the update.
+- `BHPanItem.contentPolicy` returns `.downloadEagerlyAndKeepDownloaded` for offline
+  records (OS keeps content on disk and downloads remote updates eagerly) and
+  `.downloadLazily` otherwise. Finder actions: pin/unpin signal the item's container(s);
+  `canPin`/`canUnpin` are now mutually exclusive via separate ActivationRules
+  (`Remove Offline` requires `canUnpin`); `canEvict` is false and evict skips pinned
+  content; cache cleanup already skips pinned descendants.
+- Menu-bar app: Offline section lists pins (click reveals in Finder), Settings shows
+  offline file count / bytes with Show / Remove Offline and a button to open the Finder
+  location to choose offline items. App bootstrap/refresh signals pinned containers so
+  pre-existing pins get the new content policy. Labels: 离线可用 / 取消离线.
+- 96 tests in 5 suites; build 0.8.0. Sidebar note: Finder's **Cloud Storage** checkbox
+  (Finder → Settings → Sidebar → Locations) controls all FileProvider locations;
+  `defaults write com.apple.finder showcloudservices -bool true` + `killall Finder`
+  restored it after the manual removal investigation.
+
 ## v0.7.10 — margins around 北航 wordmark (2026-12-23)
 
 - App icon font 370 → 315 px (PingFang SC Semibold) for comfortable side margins.
