@@ -494,3 +494,20 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
 - Info.plist now has 10 actions, plutil-validated; 94 tests in 5 suites; build 0.7.1.
   UI window itself not opened headlessly (user consent rule); API path already live-verified
   via CLI restore earlier.
+
+## v0.7.2 — 共享文档库 was empty by default (2026-12-23)
+
+- Root cause: `config.enabledLibraryIds` defaulted to the personal library only, and the
+  extension's `libraries(in:)` filtered every category by that list, so 共享文档库 /
+  部门文档库 / 自定义文档库 enumerated as [] despite the API returning 38 / 2 / 10
+  libraries (`shared_user_doc_lib`, `department_doc_lib`, `custom_doc_lib`).
+- Fix: new `AppConfig.libraryFilterExplicit` (default false, decoded from old files as
+  false) = "show every library"; the extension ignores `enabledLibraryIds` until the user
+  actually toggles a library in Settings/onboarding (`setLibrary` snapshots all ids into
+  an explicit filter and sets the flag). `refreshLibraries()` reflects the effective set;
+  mirror sync still targets personal libraries unless the filter is explicit.
+- Live-verified after rebuilding and signalling `cat:shared_user_doc_lib`:
+  `--probe-list 共享文档库` → 38 libraries (0_MAC版…, Adrien Sirieys_79043, 吴子墉_20241067, …),
+  `自定义文档库` → 10, `部门文档库` → 2; entering `0_MAC版M1芯片安装包及说明` → 3 entries.
+- 95 tests in 5 suites (added AppConfig explicit-filter round trip and legacy default
+  false check); build 0.7.2.

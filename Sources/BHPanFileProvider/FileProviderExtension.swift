@@ -204,7 +204,9 @@ actor FileProviderBackend {
     }
 
     private func enabledIds() -> Set<String>? {
-        let ids = Set(configStore.load().enabledLibraryIds)
+        let config = configStore.load()
+        guard config.libraryFilterExplicit else { return nil }
+        let ids = Set(config.enabledLibraryIds)
         return ids.isEmpty ? nil : ids
     }
 

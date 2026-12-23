@@ -1,19 +1,27 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.7.1)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.7.2)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.7.1 (v0.7.0 search + link editing, plus a
-   Version History Finder action opening an app revisions window).
-3. `./scripts/verify.sh` (94 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.7.1.zip`.
+2. `git log --oneline -5` → HEAD: v0.7.2 (all libraries visible by default — fixes empty
+   共享文档库 — on top of v0.7.1 search/link-edit/version-window work).
+3. `./scripts/verify.sh` (95 tests, 5 suites) — green. `./scripts/build_app.sh` builds
+   `dist/BHPan-0.7.2.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
    `--probe-write <path> <text>`, `--probe-menu`.
    (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
    AGENTS.md timed out earlier, do not retry without consent.)
+
+## v0.7.2 notes
+
+- Library visibility: `libraryFilterExplicit` defaults false = show every library;
+  extension `enabledIds()` returns nil until the user toggles a library, which snapshots
+  all ids and sets the flag. Onboarding/Settings show all checked by default; mirror still
+  defaults to personal libraries. If Finder shows stale empty categories after updating,
+  signal `cat:shared_user_doc_lib` (or use Refresh / reopen the folder).
 
 ## v0.7.1 notes
 

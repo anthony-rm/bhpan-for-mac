@@ -348,13 +348,7 @@ final class AppModel: ObservableObject {
         }
         client = BHPanClient(session: session, store: sessionStore)
         await refreshLibraries()
-        if config.enabledLibraryIds.isEmpty {
-            let personal = libraries.filter { $0.category == .personal }.map(\.id)
-            let initial = personal.isEmpty ? Array(libraries.prefix(1)).map(\.id) : personal
-            config.enabledLibraryIds = initial
-            enabledIds = Set(initial)
-            try? configStore.save(config)
-        }
+        FinderLocation.signalChange(extra: LibraryCategory.allCases.map { FinderIdentifiers.category($0) } + Array(enabledIds))
         do {
             _ = try await FinderLocation.addIfNeeded()
         } catch {
@@ -376,6 +370,12 @@ final class AppModel: ObservableObject {
         guard let client else { return }
         do {
             libraries = try await client.allLibraries()
+            let all = Set(libraries.map(\.id))
+            if config.libraryFilterExplicit {
+                enabledIds = Set(config.enabledLibraryIds).intersection(all)
+            } else {
+                enabledIds = all
+            }
         } catch {
             lastError = error.localizedDescription
         }
@@ -798,16 +798,24 @@ final class AppModel: ObservableObject {
     // MARK: - Config
 
     func isEnabled(_ library: Library) -> Bool {
-        enabledIds.contains(library.id)
+        !config.libraryFilterExplicit || enabledIds.contains(library.id)
     }
 
     func setLibrary(_ library: Library, enabled: Bool) {
-        if enabled {
-            enabledIds.insert(library.id)
+        var ids: Set<String>
+        if config.libraryFilterExplicit {
+            ids = enabledIds
         } else {
-            enabledIds.remove(library.id)
+            ids = Set(libraries.map(\.id))
+            config.libraryFilterExplicit = true
         }
-        config.enabledLibraryIds = Array(enabledIds).sorted()
+        if enabled {
+            ids.insert(library.id)
+        } else {
+            ids.remove(library.id)
+        }
+        enabledIds = ids
+        config.enabledLibraryIds = Array(ids).sorted()
         try? configStore.save(config)
         FinderLocation.signalChange()
     }
@@ -897,7 +905,13 @@ final class AppModel: ObservableObject {
 
     func runSyncCycle() async {
         guard config.mirrorEnabled, let client, !syncing, !paused else { return }
-        let targets = libraries.filter { enabledIds.contains($0.id) }
+        let targets: [Library]
+        if config.libraryFilterExplicit {
+            targets = libraries.filter { enabledIds.contains($0.id) }
+        } else {
+            let personal = libraries.filter { $0.category == .personal }
+            targets = personal.isEmpty ? libraries.filter { enabledIds.contains($0.id) } : personal
+        }
         guard !targets.isEmpty else {
             updateStatus(L10n.t("未选择文档库", "No libraries selected"))
             return

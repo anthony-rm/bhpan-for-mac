@@ -7,7 +7,7 @@ A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDri
 ## What it does
 
 - **Browser sign-in by default** through the site's OAuth2 flow (北航统一身份认证); student-ID + password (RSA-encrypted) is available as a fallback. The app registers its own OAuth client.
-- **Finder location** `北航云盘` (FileProvider domain `bhpan`): `我的文档库 / 共享文档库 / 部门文档库 / 自定义文档库 → library → folders → files`.
+- **Finder location** `北航云盘` (FileProvider domain `bhpan`): `我的文档库 / 共享文档库 / 部门文档库 / 自定义文档库 → library → folders → files`. Every library your account can access is shown by default (including all 共享文档库 libraries); unticking a library in Settings → 文档库 switches to an explicit filter stored in `config.json`.
 - **Dataless files**: everything starts cloud-only (Finder shows the cloud/download badge); opening a file downloads it, `Remove Download` frees the local copy. Size and dates come from the server.
 - **Finder actions** (right-click / toolbar): **下载到本机 / Download Now** (file or the whole folder subtree), **移除本地副本 / Remove Download**, **保持离线 / Keep Offline** (pin + download subtree; pinned files survive cache cleanup), **取消离线标记 / Remove Offline Pin**, **添加到收藏 / Add to Favorites**, **从收藏移除 / Remove from Favorites**, **在网页中打开 / Open in Web**, **复制链接 / Copy Link**, **刷新 / Refresh** (re-enumerates the selected folder and its parent so new remote files appear without reopening), **版本历史 / Version History** (files; opens the app's revisions window with restore).
 - **Uploads, edits, rename and move** from Finder: create files/folders, save changes in place (overwrite upload keeping the same docid), rename and move files/folders (item identifiers stay stable; a name collision is handed back to Finder to resolve), delete files/folders. Remote changes show up when a folder is refreshed/re-opened. If a file changed on the server since it was cached, saving from Finder never overwrites the remote edit: the local edit is uploaded as `name (conflict YYYY-MM-DD HH.mm.ss).ext` next to it. Large uploads (> 8 MB) use the server's chunked multipart API (4 MB parts, retried per part); folder uploads from Finder or `bhpan upload <folder>` recreate the tree.
@@ -80,7 +80,7 @@ Mirror sync (optional, off by default) keeps the original conflict-copy behaviou
 
 ```bash
 ./scripts/verify.sh            # module boundaries + swift build + swift test (94 tests)
-./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.7.1.zip
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.7.2.zip
 ./scripts/build_app.sh --launch
 ```
 

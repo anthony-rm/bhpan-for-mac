@@ -102,5 +102,16 @@ struct FileProviderSupportTests {
         #expect(config.enabledLibraryIds == ["gns://a"])
         #expect(config.mirrorEnabled == false)
         #expect(config.language == "system")
+        #expect(config.libraryFilterExplicit == false)
+    }
+
+    @Test func configRoundTripsExplicitLibraryFilter() throws {
+        var config = AppConfig()
+        config.libraryFilterExplicit = true
+        config.enabledLibraryIds = ["gns://a"]
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(AppConfig.self, from: data)
+        #expect(decoded.libraryFilterExplicit)
+        #expect(decoded.enabledLibraryIds == ["gns://a"])
     }
 }
