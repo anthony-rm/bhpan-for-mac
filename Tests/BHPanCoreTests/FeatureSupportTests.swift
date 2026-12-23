@@ -28,10 +28,12 @@ struct FeatureSupportTests {
         let store = OwnedLinkStore(paths: paths)
         #expect(store.load().isEmpty)
         let never = OwnedShareLink(id: "L1", title: "Course", url: "https://bhpan.buaa.edu.cn/link/L1", docid: "gns://LIB/F", isDir: true,
-                                   expiresAt: "1970-01-01T08:00:00+08:00", password: nil)
+                                   expiresAt: "1970-01-01T08:00:00+08:00", password: nil, accessedTimes: 3, limitedTimes: -1)
         #expect(never.expiresDate == nil)
         #expect(!never.isExpired())
         _ = try store.add(never)
+        #expect(store.load().first?.accessedTimes == 3)
+        #expect(store.load().first?.limitedTimes == -1)
         let expiring = OwnedShareLink(id: "L2", title: "Old", url: "https://bhpan.buaa.edu.cn/link/L2",
                                       expiresAt: "2020-01-01T00:00:00Z", password: "abcd")
         #expect(expiring.expiresDate != nil)

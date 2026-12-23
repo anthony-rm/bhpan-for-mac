@@ -662,6 +662,44 @@ actor FileProviderBackend {
         _ = try? PinStore(paths: paths).remove(id: identifier)
     }
 
+    /// Recursive search via the server index. Search records are cached in the index so
+    /// `item(for:)` / `fetchContents` can resolve the returned identifiers.
+    func searchRecords(for query: String, limit: Int) async throws -> [FinderItemRecord] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let api = try currentClient()
+        let results = try await api.search(trimmed, rows: max(1, min(limit, 200)))
+        var records: [FinderItemRecord] = []
+        var seen = Set<String>()
+        for result in results {
+            var parentId = FinderIdentifiers.root
+            if let idx = result.docid.lastIndex(of: "/") {
+                let parentDocid = String(result.docid[..<idx])
+                if !parentDocid.isEmpty, parentDocid != result.docid {
+                    if let cached = await index.record(withDocidLeaf: FinderIdentifiers.docidLeaf(parentDocid)) {
+                        parentId = cached.id
+                    } else if parentDocid.contains("/") && parentDocid != "gns:" && parentDocid != "gns:/" {
+                        parentId = FinderIdentifiers.stableIdentifier(forDocid: parentDocid)
+                    }
+                }
+            }
+            var record = FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: result.docid),
+                                          parentId: parentId, docid: result.docid,
+                                          name: result.name.isEmpty ? FinderIdentifiers.docidLeaf(result.docid) : result.name,
+                                          isDir: result.isDir, size: result.isDir ? -1 : result.size,
+                                          rev: "", modified: result.modified.timeIntervalSince1970,
+                                          kind: result.isDir ? .folder : .file)
+            record = await stabilized(record)
+            guard seen.insert(record.id).inserted else { continue }
+            records.append(record)
+        }
+        if !records.isEmpty {
+            await index.set(records)
+            await index.save()
+        }
+        return records
+    }
+
     /// Recursively collect every file id under `identifier`, filling the cache from the API
     /// for folders that were never enumerated. Used by the "download"/"evict" Finder actions.
     func fileIdentifiers(inSubtreeOf identifier: String) async throws -> [String] {
@@ -752,7 +790,98 @@ final class BHPanEnumerator: NSObject, NSFileProviderEnumerator {
     }
 }
 
+@available(macOS 26.0, *)
+final class BHPanSearchResultItem: NSObject, NSFileProviderSearchResult {
+    let record: FinderItemRecord
+
+    init(record: FinderItemRecord) {
+        self.record = record
+        super.init()
+    }
+
+    var itemIdentifier: NSFileProviderItemIdentifier {
+        NSFileProviderItemIdentifier(record.id)
+    }
+
+    var filename: String {
+        record.name
+    }
+
+    var creationDate: Date? {
+        nil
+    }
+
+    var contentModificationDate: Date? {
+        record.modified > 0 ? record.modifiedDate : nil
+    }
+
+    var lastUsedDate: Date? {
+        nil
+    }
+
+    var contentType: UTType {
+        if record.isDir { return .folder }
+        let ext = (record.name as NSString).pathExtension
+        if !ext.isEmpty, let type = UTType(filenameExtension: ext) { return type }
+        return .data
+    }
+
+    var documentSize: NSNumber? {
+        record.isDir || record.size < 0 ? nil : NSNumber(value: record.size)
+    }
+}
+
+@available(macOS 26.0, *)
+final class BHPanSearchEnumerator: NSObject, NSFileProviderSearchEnumerator {
+    private let backend: FileProviderBackend
+    private let query: String
+    private let desired: Int
+    private var task: Task<Void, Never>?
+
+    init(backend: FileProviderBackend, query: String, desired: Int) {
+        self.backend = backend
+        self.query = query
+        self.desired = desired
+        super.init()
+    }
+
+    func invalidate() {
+        task?.cancel()
+        task = nil
+    }
+
+    func enumerateSearchResults(for observer: NSFileProviderSearchEnumerationObserver,
+                                startingAt page: NSFileProviderPage?) {
+        task?.cancel()
+        task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let limit = max(self.desired, 25)
+                let records = try await self.backend.searchRecords(for: self.query, limit: limit)
+                if Task.isCancelled { return }
+                let perPage = observer.maximumNumberOfResultsPerPage
+                let capped = perPage > 0 ? Array(records.prefix(perPage)) : records
+                let items = capped.map { BHPanSearchResultItem(record: $0) }
+                if !items.isEmpty {
+                    observer.didEnumerate(items)
+                }
+                observer.finishEnumerating(upTo: nil)
+            } catch {
+                if Task.isCancelled { return }
+                observer.finishEnumeratingWithError(fpMapError(error))
+            }
+        }
+    }
+}
+
 // MARK: - Extension
+
+@available(macOS 26.0, *)
+extension FileProviderExtension: NSFileProviderSearching {
+    func searchEnumerator(for request: NSFileProviderStringSearchRequest) -> any NSFileProviderSearchEnumerator {
+        BHPanSearchEnumerator(backend: backend, query: request.query, desired: request.desiredNumberOfResults)
+    }
+}
 
 @objc(FileProviderExtension)
 final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFileProviderCustomAction {

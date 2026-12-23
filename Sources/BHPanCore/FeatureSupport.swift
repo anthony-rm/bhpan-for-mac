@@ -12,9 +12,12 @@ public struct OwnedShareLink: Codable, Equatable, Identifiable, Sendable {
     public var expiresAt: String?
     public var password: String?
     public var createdAt: Double
+    public var accessedTimes: Int?
+    public var limitedTimes: Int?
 
     public init(id: String, title: String, url: String, docid: String? = nil, isDir: Bool = true,
-                expiresAt: String? = nil, password: String? = nil, createdAt: Double = Date().timeIntervalSince1970) {
+                expiresAt: String? = nil, password: String? = nil, createdAt: Double = Date().timeIntervalSince1970,
+                accessedTimes: Int? = nil, limitedTimes: Int? = nil) {
         self.id = id
         self.title = title
         self.url = url
@@ -23,6 +26,8 @@ public struct OwnedShareLink: Codable, Equatable, Identifiable, Sendable {
         self.expiresAt = expiresAt
         self.password = password
         self.createdAt = createdAt
+        self.accessedTimes = accessedTimes
+        self.limitedTimes = limitedTimes
     }
 
     public var expiresDate: Date? {

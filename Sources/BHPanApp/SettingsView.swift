@@ -29,6 +29,7 @@ struct SettingsView: View {
             Task {
                 await model.refreshQuota()
                 await model.refreshCacheStats()
+                await model.refreshOwnLinks()
                 model.refreshDiskSpace()
             }
         }
@@ -359,28 +360,63 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
             ForEach(model.ownedLinks) { link in
-                HStack(spacing: 8) {
-                    Image(systemName: link.isExpired() ? "link.badge.plus" : "link")
-                        .foregroundColor(.secondary)
-                    Text(link.title)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if link.password != nil {
-                        Image(systemName: "lock")
-                            .font(.caption)
+                if model.editingOwnLinkID == link.id {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            TextField(L10n.t("标题", "Title"), text: $model.editOwnLinkTitle)
+                                .textFieldStyle(.roundedBorder)
+                            TextField(L10n.t("到期 YYYY-MM-DD（留空永久）", "Expires YYYY-MM-DD (optional)"), text: $model.editOwnLinkExpires)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 210)
+                            SecureField(L10n.t("提取码（留空无）", "Code (empty = none)"), text: $model.editOwnLinkPassword)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 160)
+                        }
+                        HStack(spacing: 8) {
+                            Button(L10n.t("保存", "Save")) {
+                                Task { await model.saveOwnLinkEdit() }
+                            }
+                            Button(L10n.t("取消", "Cancel")) {
+                                model.cancelOwnLinkEdit()
+                            }
+                        }
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: link.isExpired() ? "link.badge.plus" : "link")
                             .foregroundColor(.secondary)
-                    }
-                    if link.isExpired() {
-                        Text(L10n.t("已过期", "Expired"))
-                            .font(.caption)
-                            .foregroundColor(.orange)
-                    }
-                    Spacer()
-                    Button(L10n.t("复制链接", "Copy Link")) {
-                        model.copyText(link.url)
-                    }
-                    Button(L10n.t("取消分享", "Revoke")) {
-                        Task { await model.revokeOwnLink(link.id) }
+                        Text(link.title)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if link.password != nil {
+                            Image(systemName: "lock")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        if link.isExpired() {
+                            Text(L10n.t("已过期", "Expired"))
+                                .font(.caption)
+                                .foregroundColor(.orange)
+                        } else if let expires = link.expiresDate {
+                            Text(L10n.t("到期 ", "Expires ") + Fmt.date(expires))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        if let visits = link.accessedTimes {
+                            Text(L10n.t("\(visits) 次访问", "\(visits) visits"))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button(L10n.t("复制链接", "Copy Link")) {
+                            model.copyText(link.url)
+                        }
+                        Button(L10n.t("编辑", "Edit")) {
+                            model.beginOwnLinkEdit(link)
+                        }
+                        Button(L10n.t("取消分享", "Revoke")) {
+                            Task { await model.revokeOwnLink(link.id) }
+                        }
                     }
                 }
             }

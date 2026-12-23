@@ -43,6 +43,10 @@ final class AppModel: ObservableObject {
     @Published var ownLinkExpires = ""
     @Published var ownLinkBusy = false
     @Published var ownLinkMessage: String?
+    @Published var editingOwnLinkID: String?
+    @Published var editOwnLinkTitle = ""
+    @Published var editOwnLinkExpires = ""
+    @Published var editOwnLinkPassword = ""
     @Published var favorites: [FavoriteItem] = []
     @Published var pins: [PinRecord] = []
     @Published var searchQuery = ""
@@ -574,6 +578,92 @@ final class AppModel: ObservableObject {
             client = api
             try await api.revokeShareLink(id: id)
             ownedLinks = (try? ownedLinkStore.remove(id: id)) ?? ownedLinks.filter { $0.id != id }
+            if editingOwnLinkID == id { editingOwnLinkID = nil }
+        } catch {
+            ownLinkMessage = error.localizedDescription
+        }
+    }
+
+    func refreshOwnLinks() async {
+        guard let session, !ownedLinks.isEmpty else { return }
+        let api = client ?? BHPanClient(session: session, store: sessionStore)
+        client = api
+        var updated = ownedLinks
+        var changed = false
+        for index in updated.indices {
+            guard let docid = updated[index].docid, !docid.isEmpty else { continue }
+            guard let serverLinks = try? await api.itemShareLinks(docid: docid, isDir: updated[index].isDir) else { continue }
+            guard let remote = serverLinks.first(where: { $0.id == updated[index].id }) else { continue }
+            var merged = updated[index]
+            merged.title = remote.title
+            merged.expiresAt = remote.expiresAt
+            merged.password = remote.password
+            merged.accessedTimes = remote.accessedTimes
+            merged.limitedTimes = remote.limitedTimes
+            if merged != updated[index] {
+                updated[index] = merged
+                changed = true
+            }
+        }
+        if changed {
+            ownedLinks = updated
+            try? ownedLinkStore.save(updated)
+        }
+    }
+
+    func beginOwnLinkEdit(_ link: OwnedShareLink) {
+        editingOwnLinkID = link.id
+        editOwnLinkTitle = link.title
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        editOwnLinkExpires = link.expiresDate.map { formatter.string(from: $0) } ?? ""
+        editOwnLinkPassword = link.password ?? ""
+    }
+
+    func cancelOwnLinkEdit() {
+        editingOwnLinkID = nil
+    }
+
+    func saveOwnLinkEdit() async {
+        guard let id = editingOwnLinkID, let session else { return }
+        ownLinkMessage = nil
+        let title = editOwnLinkTitle.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else {
+            ownLinkMessage = L10n.t("标题不能为空", "Title cannot be empty")
+            return
+        }
+        var expiry: Date?
+        let expiryText = editOwnLinkExpires.trimmingCharacters(in: .whitespaces)
+        if !expiryText.isEmpty {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd"
+            guard let day = formatter.date(from: expiryText) else {
+                ownLinkMessage = L10n.t("到期日期格式应为 YYYY-MM-DD", "Expiry should be YYYY-MM-DD")
+                return
+            }
+            expiry = day.addingTimeInterval(86399)
+        }
+        let password = editOwnLinkPassword.isEmpty ? nil : editOwnLinkPassword
+        do {
+            let api = client ?? BHPanClient(session: session, store: sessionStore)
+            client = api
+            try await api.updateShareLink(id: id, title: title, expiresAt: expiry, password: password)
+            let utc = DateFormatter()
+            utc.locale = Locale(identifier: "en_US_POSIX")
+            utc.timeZone = TimeZone(identifier: "UTC")
+            utc.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            var updated = ownedLinks
+            if let index = updated.firstIndex(where: { $0.id == id }) {
+                updated[index].title = title
+                updated[index].expiresAt = expiry.map { utc.string(from: $0) } ?? "1970-01-01T08:00:00+08:00"
+                updated[index].password = password
+                ownedLinks = updated
+                try? ownedLinkStore.save(updated)
+            }
+            editingOwnLinkID = nil
+            ownLinkMessage = L10n.t("已更新分享链接", "Share link updated")
         } catch {
             ownLinkMessage = error.localizedDescription
         }

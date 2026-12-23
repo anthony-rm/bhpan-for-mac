@@ -218,6 +218,8 @@ public actor BHPanClient: RemoteAPI {
             let created_at: String?
             let expires_at: String?
             let password: String?
+            let accessed_times: Int?
+            let limited_times: Int?
         }
         let raw = try JSONDecoder().decode([Raw].self, from: data)
         return raw.map {
@@ -225,7 +227,8 @@ public actor BHPanClient: RemoteAPI {
                            url: OwnedShareLink.normalizedURL(id: $0.id, server: session.server),
                            docid: docid, isDir: isDir, expiresAt: $0.expires_at,
                            password: ($0.password?.isEmpty ?? true) ? nil : $0.password,
-                           createdAt: ShareLinkParsing.date($0.created_at)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970)
+                           createdAt: ShareLinkParsing.date($0.created_at)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970,
+                           accessedTimes: $0.accessed_times, limitedTimes: $0.limited_times)
         }
     }
 
@@ -251,7 +254,30 @@ public actor BHPanClient: RemoteAPI {
         struct Response: Decodable { let id: String }
         let id = try JSONDecoder().decode(Response.self, from: data).id
         return OwnedShareLink(id: id, title: title, url: OwnedShareLink.normalizedURL(id: id, server: session.server),
-                              docid: docid, isDir: isDir, expiresAt: expires, password: password)
+                              docid: docid, isDir: isDir, expiresAt: expires, password: password,
+                              accessedTimes: 0, limitedTimes: -1)
+    }
+
+    /// Updates title / expiry / extraction code (empty password clears it). Server returns 204.
+    public func updateShareLink(id: String, title: String, expiresAt: Date?, password: String?) async throws {
+        let never = "1970-01-01T08:00:00+08:00"
+        var expires = never
+        if let expiresAt {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "UTC")
+            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            expires = formatter.string(from: expiresAt)
+        }
+        let body: [String: Any] = [
+            "item": ["allow": ["display", "preview", "download"]],
+            "title": title,
+            "expires_at": expires,
+            "password": password ?? "",
+            "verify_mobile": false,
+            "limited_times": -1,
+        ]
+        _ = try await sendRoot("PUT", "/shared-link/v1/document/anonymous/\(Self.percentEncode(id))", body: body)
     }
 
     public func revokeShareLink(id: String) async throws {

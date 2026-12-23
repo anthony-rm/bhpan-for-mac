@@ -5,18 +5,36 @@ import BHPanCore
 
 enum FinderLocation {
     static var domain: NSFileProviderDomain {
-        NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier(BHPanShared.domainIdentifier),
-                             displayName: BHPanShared.domainDisplayName)
+        let domain = NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier(BHPanShared.domainIdentifier),
+                                          displayName: BHPanShared.domainDisplayName)
+        if #available(macOS 26.0, *) {
+            domain.supportsStringSearchRequest = true
+        }
+        return domain
     }
 
     static var manager: NSFileProviderManager? {
         NSFileProviderManager(for: domain)
     }
 
-    /// Adds the domain if absent. Returns true when it was newly created.
     static func addIfNeeded() async throws -> Bool {
         let existing = try await domains()
-        if existing.contains(where: { $0.identifier.rawValue == BHPanShared.domainIdentifier }) {
+        if let current = existing.first(where: { $0.identifier.rawValue == BHPanShared.domainIdentifier }) {
+            if #available(macOS 26.0, *), !current.supportsStringSearchRequest {
+                current.supportsStringSearchRequest = true
+                do {
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        NSFileProviderManager.add(current) { error in
+                            if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                        }
+                    }
+                } catch {
+                    let ns = error as NSError
+                    if ns.domain != NSCocoaErrorDomain || ns.code != NSFileWriteFileExistsError {
+                        throw error
+                    }
+                }
+            }
             return false
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

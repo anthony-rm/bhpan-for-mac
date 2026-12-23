@@ -417,6 +417,49 @@ enum Cli {
             }
             return
         }
+        if parsed.positionals.first == "edit" {
+            guard parsed.positionals.count >= 2 else {
+                throw CliError(message: "用法: bhpan share edit <ID或URL> [--title 名称] [--expires YYYY-MM-DD|never] [--password <提取码>] [--clear-password]")
+            }
+            guard let linkID = ShareLinkClient.linkID(from: parsed.positionals[1]) else { throw CliError(message: "链接格式不正确") }
+            var links = store.load()
+            guard let index = links.firstIndex(where: { $0.id == linkID }) else {
+                throw CliError(message: "本地记录中未找到该链接，请先在本应用中创建或从路径查看")
+            }
+            let current = links[index]
+            let (session, _, sessionStore) = try requireSession()
+            let client = BHPanClient(session: session, store: sessionStore)
+            let title = parsed.options["--title"] ?? current.title
+            let utc = DateFormatter()
+            utc.locale = Locale(identifier: "en_US_POSIX")
+            utc.timeZone = TimeZone(identifier: "UTC")
+            utc.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            var expiresAt = current.expiresDate
+            if let raw = parsed.options["--expires"] {
+                if raw == "never" {
+                    expiresAt = nil
+                } else {
+                    let dayFormatter = DateFormatter()
+                    dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+                    dayFormatter.timeZone = .current
+                    dayFormatter.dateFormat = "yyyy-MM-dd"
+                    guard let day = dayFormatter.date(from: raw) else { throw CliError(message: "--expires 需要 YYYY-MM-DD 或 never") }
+                    expiresAt = day.addingTimeInterval(86399)
+                }
+            }
+            var password = current.password
+            if let raw = parsed.options["--password"] { password = raw.isEmpty ? nil : raw }
+            if parsed.flags.contains("--clear-password") { password = nil }
+            try await client.updateShareLink(id: linkID, title: title, expiresAt: expiresAt, password: password)
+            var updated = current
+            updated.title = title
+            updated.expiresAt = expiresAt.map { utc.string(from: $0) } ?? "1970-01-01T08:00:00+08:00"
+            updated.password = password
+            links[index] = updated
+            try store.save(links)
+            print("已更新分享链接: \(updated.url)")
+            return
+        }
         if parsed.positionals.isEmpty {
             let links = store.load()
             if links.isEmpty { print("尚未创建分享链接"); return }
@@ -429,7 +472,8 @@ enum Cli {
                 } else {
                     state = "永久"
                 }
-                print("\(link.id)\t\(state)\t\(link.title)\t\(link.url)")
+                let visits = link.accessedTimes.map { "\($0) 次访问" } ?? "-"
+                print("\(link.id)\t\(state)\t\(visits)\t\(link.title)\t\(link.url)")
             }
             return
         }
@@ -706,8 +750,8 @@ enum Cli {
           link <分享链接> [--password <提取码>] [--json] [--save <远端目录>]
                                 查看分享链接内容；`link <链接> <文件名> <本地路径>` 下载单个文件；
                                 `--save` 将链接内容保存到自己的网盘
-          share [ls <路径> | rm <ID或URL> | <远端路径> [--expires YYYY-MM-DD] [--password <提取码>] [--title 名称]]
-                                创建/查看/取消自己的分享链接；不带参数列出本地记录的链接
+          share [ls <路径> | edit <ID或URL> [--title 名称] [--expires YYYY-MM-DD|never] [--password <提取码>] [--clear-password] | rm <ID或URL> | <远端路径> [--expires YYYY-MM-DD] [--password <提取码>] [--title 名称]]
+                                创建/查看/编辑/取消自己的分享链接；不带参数列出本地记录的链接
           search <关键词> [--rows N] [--json]
           url <远端路径> [--open]  打印/打开对应网页地址
           revisions <远端文件>     列出历史版本

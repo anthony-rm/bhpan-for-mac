@@ -65,6 +65,13 @@ enum Fmt {
         return formatter.string(from: date)
     }
 
+    static func date(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
     static func dateTime(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.dateStyle = .short

@@ -96,6 +96,31 @@ enum BHPanAppMain {
             Thread.sleep(forTimeInterval: 3)
             return
         }
+        if CommandLine.arguments.contains("--probe-search") {
+            _ = NSApplication.shared
+            let semaphore = DispatchSemaphore(value: 0)
+            Task.detached {
+                if #available(macOS 26.0, *) {
+                    do {
+                        let added = try await FinderLocation.addIfNeeded()
+                        print("addIfNeeded added=\(added)")
+                    } catch {
+                        print("addIfNeeded error: \(error.localizedDescription)")
+                    }
+                    if let domains = try? await FinderLocation.domains(),
+                       let ours = domains.first(where: { $0.identifier.rawValue == BHPanShared.domainIdentifier }) {
+                        print("domain supportsStringSearchRequest=\(ours.supportsStringSearchRequest)")
+                    } else {
+                        print("domain not found")
+                    }
+                } else {
+                    print("search API unavailable")
+                }
+                semaphore.signal()
+            }
+            _ = semaphore.wait(timeout: .now() + 15)
+            return
+        }
         if CommandLine.arguments.contains("--probe-root") {
             _ = NSApplication.shared
             let manager = FinderLocation.manager

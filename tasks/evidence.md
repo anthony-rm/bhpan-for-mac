@@ -456,3 +456,27 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
 - 94 tests in 5 suites (added CancelRequestStore, cancelled activity, CancellableOperation,
   conflict-decision and legacy decode checks); Info.plist now has 9 actions
   (plutil-validated).
+
+## v0.7.0 — system search + link editing (2026-12-23)
+
+- Link editing: server probe confirmed `PUT /api/shared-link/v1/document/anonymous/{id}`
+  with `{item:{allow}, title, expires_at, password, verify_mobile:false, limited_times:-1}`
+  returns 204; listing returns `title`, `expires_at`, `password`, `accessed_times`,
+  `limited_times`. `BHPanClient.updateShareLink`, `OwnedShareLink.accessedTimes/limitedTimes`,
+  Settings inline edit (title/expiry/code) + access counts (`refreshOwnLinks`), CLI
+  `bhpan share edit <id|url> [--title] [--expires YYYY-MM-DD|never] [--password|--clear-password]`
+  and visit column in `bhpan share`.
+- Live-verified CLI edit round trip on a temp folder: create → `share edit` title/expiry/
+  password → server listing `('cli edited','2030-01-01T23:59:59+08:00','4321',0)` →
+  `--clear-password --expires never` → `('cli edited','1970-01-01T08:00:00+08:00','',0)` →
+  revoke; local `owned-links.json` empty; temp folder removed.
+- System search: extension conforms `NSFileProviderSearching` (@available macOS 26) with
+  `BHPanSearchEnumerator` → `searchRecords` (ecosearch hits cached in metadata index with
+  stable ids and parent fallback so `item(for:)`/`fetchContents` work); `FinderLocation.domain`
+  sets `supportsStringSearchRequest`; `addIfNeeded()` updates an existing domain in place
+  via `addDomain` (file-exists error ignored). `--probe-search` live-verified against the
+  user's real domain: `addIfNeeded added=false`, `domain supportsStringSearchRequest=true`
+  (no domain reset, Finder enablement preserved). Swift API names discovered:
+  observer `didEnumerate(_:)`, finish via `finishEnumerating(upTo:)`/`finishEnumeratingWithError`.
+  Full Spotlight/Finder UI query not headlessly verifiable (needs the system search UI).
+- 94 tests in 5 suites (owned-link access count persistence added); build 0.7.0.
