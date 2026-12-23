@@ -1,18 +1,27 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.8.2)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.9.0)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.8.2 (share-link revoke feedback + web-style list).
-3. `./scripts/verify.sh` (97 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.8.2.zip`.
+2. `git log --oneline -5` → HEAD: v0.9.0 (Share… Finder action + share dialog).
+3. `./scripts/verify.sh` (98 tests, 5 suites) — green. `./scripts/build_app.sh` builds
+   `dist/BHPan-0.9.0.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
    `--probe-write <path> <text>`, `--probe-menu`.
    (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
    AGENTS.md timed out earlier, do not retry without consent.)
+
+## v0.9.0 notes
+
+- Share from Finder: extension action `com.anthonyrm.bhpan.action.share` enqueues
+  `ActionRequest(.share, payload: identifier)`; AppModel calls `onShareRequested`, AppDelegate
+  opens `ShareView`/`ShareModel` (new `Sources/BHPanApp/ShareView.swift`). Fields: title,
+  expiry segmented (permanent/7/30/custom date), code + random, preview/download toggles,
+  visit limit. `createShareLink` takes `allow` and `limitedTimes`. Finder action plist and
+  `ACTION_SHARE` strings are in `scripts/build_app.sh`.
 
 ## v0.8.2 notes
 

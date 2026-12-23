@@ -85,6 +85,7 @@ final class AppModel: ObservableObject {
     var onLoggedIn: (() -> Void)?
     var onOnboardingFinished: (() -> Void)?
     var onVersionsRequested: ((String) -> Void)?
+    var onShareRequested: ((String) -> Void)?
 
     init() {
         let paths = BHPanPaths.standard()
@@ -200,6 +201,8 @@ final class AppModel: ObservableObject {
                 copyText(request.payload)
             case .versions:
                 onVersionsRequested?(request.payload)
+            case .share:
+                onShareRequested?(request.payload)
             }
         }
     }

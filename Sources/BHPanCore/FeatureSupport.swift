@@ -262,6 +262,7 @@ public struct ActionRequest: Codable, Equatable, Sendable {
         case open
         case copy
         case versions
+        case share
     }
 
     public var kind: Kind

@@ -17,7 +17,7 @@ DIST="${ROOT}/dist"
 APP="${DIST}/BHPan.app"
 APPEX="${APP}/Contents/PlugIns/BHPanFileProvider.appex"
 SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64)
-VERSION="${VERSION:-0.8.2}"
+VERSION="${VERSION:-0.9.0}"
 APP_GROUP="group.com.anthonyrm.bhpan"
 
 fail() { echo "error: $*" >&2; exit 1; }
@@ -172,6 +172,12 @@ cat > "${APPEX}/Contents/Info.plist" <<PLIST
         <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canRefresh == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
       </dict>
       <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.share</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_SHARE</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canShare == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
+      <dict>
         <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.versions</string>
         <key>NSExtensionFileProviderActionName</key><string>ACTION_VERSIONS</string>
         <key>NSExtensionFileProviderActionActivationRule</key>
@@ -195,6 +201,7 @@ cat > "${APPEX}/Contents/Resources/en.lproj/Localizable.strings" <<'STRINGS'
 "ACTION_COPY_LINK" = "Copy Link";
 "ACTION_REFRESH" = "Refresh";
 "ACTION_VERSIONS" = "Version History";
+"ACTION_SHARE" = "Share…";
 STRINGS
 cat > "${APPEX}/Contents/Resources/zh-Hans.lproj/Localizable.strings" <<'STRINGS'
 "ACTION_DOWNLOAD" = "下载到本机";
@@ -207,6 +214,7 @@ cat > "${APPEX}/Contents/Resources/zh-Hans.lproj/Localizable.strings" <<'STRINGS
 "ACTION_COPY_LINK" = "复制链接";
 "ACTION_REFRESH" = "刷新";
 "ACTION_VERSIONS" = "版本历史";
+"ACTION_SHARE" = "分享…";
 STRINGS
 
 WORK="$(mktemp -d -t bhpan-sign)"

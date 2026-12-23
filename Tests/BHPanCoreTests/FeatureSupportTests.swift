@@ -232,6 +232,13 @@ struct FeatureSupportTests {
         #expect(!OfflinePolicy.covers(docid: "", pins: pins))
     }
 
+    @Test func actionRequestSupportsShareKind() throws {
+        let request = ActionRequest(kind: .share, payload: "gns:ITEM")
+        let decoded = try JSONDecoder().decode(ActionRequest.self, from: try JSONEncoder().encode(request))
+        #expect(decoded == request)
+        #expect(ActionRequest.Kind(rawValue: "share") == .share)
+    }
+
     @Test func parsesServerOwnShareLinksPage() throws {
         let json = #"{"entries":[{"doc":{"id":"gns://LIB/FOLDER","path":"LIB/Folder","type":"folder"},"link_configs":[{"id":"AAA","title":"Folder","created_at":"2026-12-21T20:37:19+08:00","expires_at":"1970-01-01T08:00:00+08:00","password":"","accessed_times":12,"limited_times":-1}]},{"doc":{"id":"gns://LIB/FILE","path":"LIB/a.zip","type":"file"},"link_configs":[{"id":"BBB","title":"","created_at":"2026-10-20T22:12:52+08:00","password":"1234","accessed_times":0,"limited_times":5}]}],"total_count":5}"#
         let page = try BHPanClient.parseOwnShareLinksPage(Data(json.utf8), server: "https://bhpan.buaa.edu.cn")

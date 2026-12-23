@@ -604,6 +604,20 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   Resources/BUAALogo.{png,svg}. Preview `dist/icon-preview.png` (app icon + 16–64 px
   symbol sizes) opened for the user. 95 tests in 5 suites; build 0.7.9.
 
+## v0.9.0 — share directly from Finder (2026-12-23)
+
+- New Finder custom action **分享… / Share…** (`com.anthonyrm.bhpan.action.share`,
+  `canShare` for files/folders/libraries) enqueues `ActionRequest(.share)` with the item
+  identifier; the app opens a small SwiftUI window (`ShareView`/`ShareModel`) with the web
+  dialog's options: title (defaults to item name, ≤256 chars), expiry (永久 / 7 天 / 30 天 /
+  自定义 date), extraction code + 随机 generator, preview/download permissions, optional
+  visit limit. `BHPanClient.createShareLink` now accepts `allow` and `limitedTimes`.
+  On success the link is saved to `owned-links.json`, AppModel refreshes its list, and the
+  window shows the URL with Copy Link / Open in Web / Done.
+- Live API probe with a temporary file/7-day expiry/code/restricted-allow/visit limit
+  returned 201, `/links/<id>` showed password_required=true and verify_mobile=false,
+  DELETE returned 204; probe file and link cleaned up. 98 tests; build 0.9.0.
+
 ## v0.8.2 — share-link revoke feedback + web-style list (2026-12-23)
 
 - Revoke fixes: confirmation alert before deleting, per-row progress, success message

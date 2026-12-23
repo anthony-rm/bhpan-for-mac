@@ -293,7 +293,9 @@ public actor BHPanClient: RemoteAPI {
         }
     }
 
-    public func createShareLink(docid: String, isDir: Bool, title: String, expiresAt: Date?, password: String?) async throws -> OwnedShareLink {
+    public func createShareLink(docid: String, isDir: Bool, title: String, expiresAt: Date?, password: String?,
+                                allow: [String] = ["display", "preview", "download"],
+                                limitedTimes: Int = -1) async throws -> OwnedShareLink {
         let never = "1970-01-01T08:00:00+08:00"
         var expires = never
         if let expiresAt {
@@ -304,19 +306,19 @@ public actor BHPanClient: RemoteAPI {
             expires = formatter.string(from: expiresAt)
         }
         let body: [String: Any] = [
-            "item": ["id": docid, "type": isDir ? "folder" : "file", "allow": ["display", "preview", "download"]],
+            "item": ["id": docid, "type": isDir ? "folder" : "file", "allow": allow],
             "title": title,
             "expires_at": expires,
             "password": password ?? "",
             "verify_mobile": false,
-            "limited_times": -1,
+            "limited_times": limitedTimes,
         ]
         let data = try await sendRoot("POST", "/shared-link/v1/document/anonymous", body: body)
         struct Response: Decodable { let id: String }
         let id = try JSONDecoder().decode(Response.self, from: data).id
         return OwnedShareLink(id: id, title: title, url: OwnedShareLink.normalizedURL(id: id, server: session.server),
                               docid: docid, isDir: isDir, expiresAt: expires, password: password,
-                              accessedTimes: 0, limitedTimes: -1)
+                              accessedTimes: 0, limitedTimes: limitedTimes)
     }
 
     /// Updates title / expiry / extraction code (empty password clears it). Server returns 204.

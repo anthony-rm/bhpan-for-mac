@@ -17,6 +17,7 @@ enum FPAction {
     static let copyLink = "com.anthonyrm.bhpan.action.copyLink"
     static let refresh = "com.anthonyrm.bhpan.action.refresh"
     static let versions = "com.anthonyrm.bhpan.action.versions"
+    static let share = "com.anthonyrm.bhpan.action.share"
 }
 
 func fpMapError(_ error: Error) -> Error {
@@ -132,19 +133,19 @@ final class BHPanItem: NSObject, NSFileProviderItem {
         let canVersions = !record.isDir && !record.readOnly && !record.docid.isEmpty
         if record.kind == .category {
             return ["canDownload": false, "canEvict": false, "canPin": false, "canUnpin": false, "canRefresh": true,
-                    "canFavorite": false, "canOpenWeb": false, "canCopyLink": false, "canVersions": false]
+                    "canFavorite": false, "canOpenWeb": false, "canCopyLink": false, "canVersions": false, "canShare": false]
         }
         let isLink = FinderIdentifiers.linkID(fromSubscription: record.id) != nil
             || FinderIdentifiers.linkID(fromContent: record.id) != nil
         if isLink {
             return ["canDownload": true, "canEvict": true, "canPin": false, "canUnpin": false, "canRefresh": true,
-                    "canFavorite": true, "canOpenWeb": true, "canCopyLink": true, "canVersions": false]
+                    "canFavorite": true, "canOpenWeb": true, "canCopyLink": true, "canVersions": false, "canShare": false]
         }
         let pinable = !record.readOnly && !record.docid.isEmpty
         return ["canDownload": true, "canEvict": !record.offline,
                 "canPin": pinable && !record.offline, "canUnpin": record.pinned && pinable,
                 "canRefresh": true, "canFavorite": true, "canOpenWeb": true, "canCopyLink": true,
-                "canVersions": canVersions]
+                "canVersions": canVersions, "canShare": pinable]
     }
 }
 
@@ -1069,6 +1070,12 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                     case FPAction.versions:
                         if let record = try? await backend.record(for: key), !record.isDir, !record.readOnly, !record.docid.isEmpty {
                             ActionQueueStore(paths: backend.paths).enqueue(ActionRequest(kind: .versions, payload: key))
+                        }
+                    case FPAction.share:
+                        if let record = try? await backend.record(for: key),
+                           !record.isDir || record.kind == .library || record.kind == .folder,
+                           !record.readOnly, !record.docid.isEmpty, record.kind != .category {
+                            ActionQueueStore(paths: backend.paths).enqueue(ActionRequest(kind: .share, payload: key))
                         }
                     case FPAction.favoriteAdd:
                         _ = try await backend.addFavorite(identifier: key)

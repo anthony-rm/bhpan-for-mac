@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var settingsWindow: NSWindow?
     private var searchWindow: NSWindow?
     private var versionsWindow: NSWindow?
+    private var shareWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.makeMainMenu()
@@ -27,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         model.onOnboardingFinished = { [weak self] in self?.closeOnboarding() }
         model.onStatusChange = { [weak self] in self?.refreshStatusItem() }
         model.onVersionsRequested = { [weak self] identifier in self?.showVersions(identifier) }
+        model.onShareRequested = { [weak self] identifier in self?.showShare(identifier) }
         model.start()
         refreshStatusItem()
 
@@ -226,6 +228,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         versionsWindow?.title = L10n.t("版本历史", "Version History")
         versionsWindow?.contentView = NSHostingView(rootView: VersionsView(model: model))
         versionsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func showShare(_ identifier: String) {
+        let shareModel = ShareModel(identifier: identifier)
+        shareModel.onClose = { [weak self] in self?.shareWindow?.close() }
+        shareModel.onCreated = { [weak self] _ in
+            guard let self else { return }
+            Task { await self.model.refreshOwnLinks() }
+        }
+        if shareWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 440),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.center()
+            shareWindow = window
+        }
+        shareWindow?.title = L10n.t("分享", "Share")
+        shareWindow?.contentView = NSHostingView(rootView: ShareView(model: shareModel))
+        shareWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
