@@ -5,3 +5,5 @@ dist/
 *.xcworkspace
 .swiftpm/
 /tasks/local/
+AGENTS.md
+docs/agents/
