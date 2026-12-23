@@ -26,12 +26,17 @@ public struct Library: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var name: String
     public var category: LibraryCategory
     public var rev: String?
+    public var created: Date?
+    public var modified: Date?
 
-    public init(id: String, name: String, category: LibraryCategory, rev: String? = nil) {
+    public init(id: String, name: String, category: LibraryCategory, rev: String? = nil,
+                created: Date? = nil, modified: Date? = nil) {
         self.id = id
         self.name = name
         self.category = category
         self.rev = rev
+        self.created = created
+        self.modified = modified
     }
 }
 
@@ -42,14 +47,17 @@ public struct DirEntry: Equatable, Sendable {
     public var size: Int64
     public var rev: String
     public var modified: Date
+    public var created: Date
 
-    public init(docid: String, name: String, isDir: Bool, size: Int64, rev: String, modified: Date) {
+    public init(docid: String, name: String, isDir: Bool, size: Int64, rev: String, modified: Date,
+                created: Date = Date(timeIntervalSince1970: 0)) {
         self.docid = docid
         self.name = name
         self.isDir = isDir
         self.size = size
         self.rev = rev
         self.modified = modified
+        self.created = created
     }
 }
 
@@ -197,5 +205,14 @@ public extension Date {
     /// efast returns microsecond timestamps since 1970.
     static func bhDate(micros: Int64?) -> Date {
         Date(timeIntervalSince1970: Double(micros ?? 0) / 1_000_000)
+    }
+
+    /// Library listings return ISO-8601 strings.
+    static func bhDate(iso: String?) -> Date? {
+        guard let iso, !iso.isEmpty else { return nil }
+        let formatter = ISO8601DateFormatter()
+        if let date = formatter.date(from: iso) { return date }
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: iso)
     }
 }

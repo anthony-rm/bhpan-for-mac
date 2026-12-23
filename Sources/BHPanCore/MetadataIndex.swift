@@ -88,13 +88,14 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
     public var size: Int64
     public var rev: String
     public var modified: Double
+    public var created: Double
     public var kind: FinderItemKind
     public var category: String?
     /// Share-link content is read-only in Finder (no writes back to the link).
     public var readOnly: Bool
 
     public init(id: String, parentId: String, docid: String = "", name: String, isDir: Bool, size: Int64, rev: String,
-                modified: Double, kind: FinderItemKind, category: String? = nil, readOnly: Bool = false) {
+                modified: Double, created: Double = 0, kind: FinderItemKind, category: String? = nil, readOnly: Bool = false) {
         self.id = id
         self.parentId = parentId
         self.docid = docid
@@ -103,13 +104,14 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
         self.size = size
         self.rev = rev
         self.modified = modified
+        self.created = created
         self.kind = kind
         self.category = category
         self.readOnly = readOnly
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, parentId, docid, name, isDir, size, rev, modified, kind, category, readOnly
+        case id, parentId, docid, name, isDir, size, rev, modified, created, kind, category, readOnly
     }
 
     public init(from decoder: Decoder) throws {
@@ -124,6 +126,7 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
         size = try c.decode(Int64.self, forKey: .size)
         rev = try c.decode(String.self, forKey: .rev)
         modified = try c.decode(Double.self, forKey: .modified)
+        created = try c.decodeIfPresent(Double.self, forKey: .created) ?? 0
         kind = try c.decode(FinderItemKind.self, forKey: .kind)
         category = try c.decodeIfPresent(String.self, forKey: .category)
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
@@ -138,7 +141,9 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
     public static func libraryRecord(_ library: Library) -> FinderItemRecord {
         FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: library.id),
                          parentId: FinderIdentifiers.category(library.category), docid: library.id, name: library.name,
-                         isDir: true, size: -1, rev: library.rev ?? "", modified: 0,
+                         isDir: true, size: -1, rev: library.rev ?? "",
+                         modified: library.modified?.timeIntervalSince1970 ?? 0,
+                         created: library.created?.timeIntervalSince1970 ?? 0,
                          kind: .library, category: library.category.rawValue)
     }
 
@@ -146,10 +151,12 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
         FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: entry.docid), parentId: parentId,
                          docid: entry.docid, name: entry.name, isDir: entry.isDir,
                          size: entry.size, rev: entry.rev, modified: entry.modified.timeIntervalSince1970,
+                         created: entry.created.timeIntervalSince1970,
                          kind: entry.isDir ? .folder : .file)
     }
 
     public var modifiedDate: Date { Date(timeIntervalSince1970: modified) }
+    public var createdDate: Date? { created > 0 ? Date(timeIntervalSince1970: created) : nil }
 }
 
 /// Persistent metadata cache used by the Finder extension to answer `item(for:)`

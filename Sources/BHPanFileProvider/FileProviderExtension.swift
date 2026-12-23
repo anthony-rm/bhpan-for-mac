@@ -107,13 +107,17 @@ final class BHPanItem: NSObject, NSFileProviderItem {
         record.isDir || record.size < 0 ? nil : NSNumber(value: record.size)
     }
 
+    var creationDate: Date? {
+        record.createdDate
+    }
+
     var contentModificationDate: Date? {
         record.modified > 0 ? record.modifiedDate : nil
     }
 
     var itemVersion: NSFileProviderItemVersion {
         let content = Data((record.rev.isEmpty ? "0" : record.rev).utf8)
-        let metadata = Data("\(record.rev)|\(record.name)|\(record.parentId)|\(record.isDir ? "d" : "f")".utf8)
+        let metadata = Data("\(record.rev)|\(record.name)|\(record.parentId)|\(record.isDir ? "d" : "f")|\(record.modified)|\(record.created)".utf8)
         return NSFileProviderItemVersion(contentVersion: content, metadataVersion: metadata)
     }
 
@@ -242,6 +246,7 @@ actor FileProviderBackend {
         FinderItemRecord(id: FinderIdentifiers.linkContent(linkID: link.id, docid: entry.docid), parentId: parentId,
                          docid: entry.docid, name: entry.name, isDir: entry.isDir, size: entry.size, rev: entry.rev,
                          modified: entry.modified.timeIntervalSince1970,
+                         created: entry.created.timeIntervalSince1970,
                          kind: entry.isDir ? .folder : .file, readOnly: true)
     }
 
@@ -797,7 +802,7 @@ final class BHPanSearchResultItem: NSObject, NSFileProviderSearchResult {
     }
 
     var creationDate: Date? {
-        nil
+        record.createdDate
     }
 
     var contentModificationDate: Date? {

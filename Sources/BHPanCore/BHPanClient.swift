@@ -58,9 +58,12 @@ public actor BHPanClient: RemoteAPI {
             let name: String
             let id: String
             let rev: String?
+            let created_at: String?
+            let modified_at: String?
         }
         let raw = try JSONDecoder().decode([Raw].self, from: data)
-        return raw.map { Library(id: $0.id, name: $0.name, category: category, rev: $0.rev) }
+        return raw.map { Library(id: $0.id, name: $0.name, category: category, rev: $0.rev,
+                                 created: .bhDate(iso: $0.created_at), modified: .bhDate(iso: $0.modified_at)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -92,6 +95,7 @@ public actor BHPanClient: RemoteAPI {
             let size: Int64?
             let rev: String?
             let modified: Int64?
+            let create_time: Int64?
         }
         struct Response: Decodable {
             let dirs: [Raw]?
@@ -99,10 +103,12 @@ public actor BHPanClient: RemoteAPI {
         }
         let response = try JSONDecoder().decode(Response.self, from: data)
         let dirs = (response.dirs ?? []).map {
-            DirEntry(docid: $0.docid, name: $0.name, isDir: true, size: -1, rev: $0.rev ?? "", modified: .bhDate(micros: $0.modified))
+            DirEntry(docid: $0.docid, name: $0.name, isDir: true, size: -1, rev: $0.rev ?? "",
+                     modified: .bhDate(micros: $0.modified), created: .bhDate(micros: $0.create_time))
         }
         let files = (response.files ?? []).map {
-            DirEntry(docid: $0.docid, name: $0.name, isDir: false, size: $0.size ?? 0, rev: $0.rev ?? "", modified: .bhDate(micros: $0.modified))
+            DirEntry(docid: $0.docid, name: $0.name, isDir: false, size: $0.size ?? 0, rev: $0.rev ?? "",
+                     modified: .bhDate(micros: $0.modified), created: .bhDate(micros: $0.create_time))
         }
         return dirs + files
     }

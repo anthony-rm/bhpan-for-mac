@@ -522,3 +522,22 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
 - Mirror sync (`runSyncCycle` / `bhpan sync`) and `bhpan status` no longer depend on a
   library filter: sync targets the personal library by default (CLI `--root/--dest`
   still overrides). 94 tests in 5 suites; build 0.7.3.
+
+## v0.7.4 — server timestamps (2026-12-23)
+
+- Root cause: `NSFileProviderItem.creationDate` was not implemented, so Finder showed the
+  local enrollment date as "Date Created"; library folders (我的文档库/共享文档库/…) were
+  synthesized with `modified: 0` / no date despite `/entry-doc-lib` returning
+  `created_at`/`modified_at` ISO strings.
+- Fix: `DirEntry.created` parsed from efast `create_time` (micros), `Library.created/
+  modified` from `created_at`/`modified_at`, `FinderItemRecord.created` persisted with
+  legacy cache default 0, `BHPanItem.creationDate` returns `record.createdDate` (search
+  results too), and `itemVersion.metadataVersion` now includes modified/created so Finder
+  refreshes date changes. Share-link entries carry `created` when the link listing
+  provides `create_time`.
+- Live-verified: after signalling `cat:shared_user_doc_lib`, metadata cache library records
+  now have real timestamps (张洋_07354 created 1567762803 / modified 1797855020, etc.); the
+  API sample confirmed dirs/files `create_time` micros and libraries ISO dates. Modified
+  date for existing file was already exact (`stat` m=Oct 20 22:12:34 2026). 95 tests in
+  5 suites; build 0.7.4. Note: Finder's "Date Added" is local enrollment time by design;
+  file-level created dates propagate on the next folder enumeration (refresh/reopen).

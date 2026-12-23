@@ -96,6 +96,25 @@ struct FileProviderSupportTests {
         #expect(await index.record(withDocidLeaf: "OBJ1")?.id == "gns://lib/folder/OBJ1")
     }
 
+    @Test func finderRecordKeepsCloudCreationAndModificationDates() throws {
+        let entry = DirEntry(docid: "gns://LIB/F", name: "f.txt", isDir: false, size: 3, rev: "r1",
+                             modified: Date(timeIntervalSince1970: 2000),
+                             created: Date(timeIntervalSince1970: 1000))
+        let record = FinderItemRecord.entryRecord(entry, parentId: FinderIdentifiers.root)
+        let data = try JSONEncoder().encode(record)
+        let decoded = try JSONDecoder().decode(FinderItemRecord.self, from: data)
+        #expect(decoded.created == 1000)
+        #expect(decoded.modified == 2000)
+        #expect(decoded.createdDate == Date(timeIntervalSince1970: 1000))
+
+        let library = Library(id: "gns://LIB", name: "Lib", category: .personal, rev: "r",
+                              created: Date(timeIntervalSince1970: 3000), modified: Date(timeIntervalSince1970: 4000))
+        let libRecord = FinderItemRecord.libraryRecord(library)
+        #expect(libRecord.created == 3000)
+        #expect(libRecord.modified == 4000)
+        #expect(Date.bhDate(iso: "2023-09-02T03:59:14Z") == Date(timeIntervalSince1970: 1693627154))
+    }
+
     @Test func configDecodesOlderFilesWithoutNewFields() throws {
         let legacy = #"{"localRoot":"~/北航云盘","enabledLibraryIds":["gns://a"],"syncIntervalSeconds":60}"#
         let config = try JSONDecoder().decode(AppConfig.self, from: Data(legacy.utf8))
