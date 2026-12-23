@@ -15,6 +15,7 @@ enum FPAction {
     static let favoriteRemove = "com.anthonyrm.bhpan.action.favoriteRemove"
     static let openWeb = "com.anthonyrm.bhpan.action.openWeb"
     static let copyLink = "com.anthonyrm.bhpan.action.copyLink"
+    static let refresh = "com.anthonyrm.bhpan.action.refresh"
 }
 
 func fpMapError(_ error: Error) -> Error {
@@ -121,16 +122,16 @@ final class BHPanItem: NSObject, NSFileProviderItem {
 
     var userInfo: [AnyHashable: Any]? {
         if record.kind == .category {
-            return ["canDownload": false, "canEvict": false, "canPin": false,
+            return ["canDownload": false, "canEvict": false, "canPin": false, "canRefresh": true,
                     "canFavorite": false, "canOpenWeb": false, "canCopyLink": false]
         }
         let isLink = FinderIdentifiers.linkID(fromSubscription: record.id) != nil
             || FinderIdentifiers.linkID(fromContent: record.id) != nil
         if isLink {
-            return ["canDownload": true, "canEvict": true, "canPin": false,
+            return ["canDownload": true, "canEvict": true, "canPin": false, "canRefresh": true,
                     "canFavorite": true, "canOpenWeb": true, "canCopyLink": true]
         }
-        return ["canDownload": true, "canEvict": true, "canPin": true,
+        return ["canDownload": true, "canEvict": true, "canPin": true, "canRefresh": true,
                 "canFavorite": true, "canOpenWeb": true, "canCopyLink": true]
     }
 }
@@ -379,6 +380,24 @@ actor FileProviderBackend {
         return nil
     }
 
+    private static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
+    }
+
+    private func cancellationCheck(for transferID: String) -> @Sendable () async -> Bool {
+        let store = CancelRequestStore(paths: paths)
+        return { store.isRequested(transferID) }
+    }
+
+    private func finishCancelledTransfer(_ transfer: String, path: URL? = nil) -> Error {
+        CancelRequestStore(paths: paths).clear(transfer)
+        activity.end(transfer, ok: false, cancelled: true)
+        if let path { try? FileManager.default.removeItem(at: path) }
+        return NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
+    }
+
     func fetch(identifier: String) async throws -> (URL, FinderItemRecord) {
         if FinderIdentifiers.linkID(fromContent: identifier) != nil {
             return try await fetchLinkContent(identifier: identifier)
@@ -391,11 +410,14 @@ actor FileProviderBackend {
             .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
         let transfer = activity.begin(kind: .download, name: record.name, size: record.size, identifier: record.id)
         do {
-            _ = try await api.download(docid: record.docid, to: tmp)
+            _ = try await api.downloadCancellable(docid: record.docid, to: tmp, isCancelled: cancellationCheck(for: transfer))
         } catch {
+            if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer, path: tmp) }
+            CancelRequestStore(paths: paths).clear(transfer)
             activity.end(transfer, ok: false)
             throw error
         }
+        CancelRequestStore(paths: paths).clear(transfer)
         activity.end(transfer, ok: true)
         var fresh = record
         if let attrs = try? FileManager.default.attributesOfItem(atPath: tmp.path),
@@ -418,11 +440,15 @@ actor FileProviderBackend {
             .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
         let transfer = activity.begin(kind: .download, name: record.name, size: record.size, identifier: record.id)
         do {
-            _ = try await shareLinkClient.download(link, docid: record.docid, rev: record.rev, to: tmp)
+            _ = try await shareLinkClient.downloadCancellable(link, docid: record.docid, rev: record.rev, to: tmp,
+                                                              isCancelled: cancellationCheck(for: transfer))
         } catch {
+            if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer, path: tmp) }
+            CancelRequestStore(paths: paths).clear(transfer)
             activity.end(transfer, ok: false)
             throw error
         }
+        CancelRequestStore(paths: paths).clear(transfer)
         activity.end(transfer, ok: true)
         if let attrs = try? FileManager.default.attributesOfItem(atPath: tmp.path),
            let size = (attrs[.size] as? NSNumber)?.int64Value {
@@ -482,11 +508,16 @@ actor FileProviderBackend {
         let transfer = activity.begin(kind: .upload, name: name, size: size)
         let uploaded: UploadedFile
         do {
-            uploaded = try await api.upload(parent: parent.docid, name: name, existingDocId: nil, fileURL: contentsURL, length: size)
+            uploaded = try await api.uploadCancellable(parent: parent.docid, name: name, existingDocId: nil,
+                                                       fileURL: contentsURL, length: size,
+                                                       isCancelled: cancellationCheck(for: transfer))
         } catch {
+            if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer) }
+            CancelRequestStore(paths: paths).clear(transfer)
             activity.end(transfer, ok: false)
             throw error
         }
+        CancelRequestStore(paths: paths).clear(transfer)
         activity.end(transfer, ok: true)
         var record = FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: uploaded.docid), parentId: parentId,
                                       docid: uploaded.docid, name: name, isDir: false, size: uploaded.size,
@@ -543,11 +574,15 @@ actor FileProviderBackend {
             do {
                 outcome = try await api.uploadResolvingConflict(parentDocid: remoteParentDocid, name: record.name,
                                                                 existingDocid: record.docid, cachedRev: record.rev,
-                                                                fileURL: contentsURL, length: size)
+                                                                fileURL: contentsURL, length: size,
+                                                                isCancelled: cancellationCheck(for: transfer))
             } catch {
+                if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer) }
+                CancelRequestStore(paths: paths).clear(transfer)
                 activity.end(transfer, ok: false)
                 throw error
             }
+            CancelRequestStore(paths: paths).clear(transfer)
             activity.end(transfer, ok: true)
             switch outcome {
             case .overwritten(let uploaded):
@@ -859,6 +894,22 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                         if let url = await backend.webURL(for: key) {
                             ActionQueueStore(paths: backend.paths).enqueue(ActionRequest(kind: .copy, payload: url.absoluteString))
                         }
+                    case FPAction.refresh:
+                        var containers: Set<NSFileProviderItemIdentifier> = [.workingSet]
+                        if let record = try? await backend.record(for: key) {
+                            if record.isDir {
+                                containers.insert(NSFileProviderItemIdentifier(record.id))
+                            }
+                            let parent = record.parentId.isEmpty ? FinderIdentifiers.root : record.parentId
+                            containers.insert(parent == FinderIdentifiers.root ? .rootContainer : NSFileProviderItemIdentifier(parent))
+                        } else if key == FinderIdentifiers.root {
+                            containers.insert(.rootContainer)
+                        } else {
+                            containers.insert(NSFileProviderItemIdentifier(key))
+                        }
+                        for container in containers {
+                            await signal(manager: manager, container)
+                        }
                     case FPAction.favoriteAdd:
                         _ = try await backend.addFavorite(identifier: key)
                     case FPAction.favoriteRemove:
@@ -892,6 +943,14 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             }
         }
         return progress
+    }
+
+    private func signal(manager: NSFileProviderManager, _ container: NSFileProviderItemIdentifier) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            manager.signalEnumerator(for: container) { _ in
+                continuation.resume()
+            }
+        }
     }
 
     private func requestDownload(manager: NSFileProviderManager, identifier: String) async throws {

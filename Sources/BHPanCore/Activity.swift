@@ -32,10 +32,11 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
     public var endedAt: Double?
     public var ok: Bool?
     public var itemIdentifier: String?
+    public var cancelled: Bool?
 
     public init(id: String = UUID().uuidString, kind: TransferKind, name: String, size: Int64,
                 startedAt: Double = Date().timeIntervalSince1970, endedAt: Double? = nil, ok: Bool? = nil,
-                itemIdentifier: String? = nil) {
+                itemIdentifier: String? = nil, cancelled: Bool? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
@@ -44,6 +45,7 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
         self.endedAt = endedAt
         self.ok = ok
         self.itemIdentifier = itemIdentifier
+        self.cancelled = cancelled
     }
 
     public var startedDate: Date { Date(timeIntervalSince1970: startedAt) }
@@ -81,12 +83,13 @@ public final class ActivityStore: @unchecked Sendable {
         return record.id
     }
 
-    public func end(_ id: String, ok: Bool) {
+    public func end(_ id: String, ok: Bool, cancelled: Bool = false) {
         mutate { state in
             guard let index = state.active.firstIndex(where: { $0.id == id }) else { return }
             var record = state.active.remove(at: index)
             record.endedAt = Date().timeIntervalSince1970
             record.ok = ok
+            record.cancelled = cancelled ? true : nil
             state.recent.insert(record, at: 0)
             if state.recent.count > Self.maxRecent {
                 state.recent = Array(state.recent.prefix(Self.maxRecent))
@@ -155,6 +158,96 @@ public final class ActivityStore: @unchecked Sendable {
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+}
+
+/// Cross-process cancellation requests (app writes, extension polls while transferring).
+public final class CancelRequestStore: @unchecked Sendable {
+    private struct File: Codable {
+        var ids: [String] = []
+    }
+
+    private let paths: BHPanPaths
+
+    public init(paths: BHPanPaths = .standard()) {
+        self.paths = paths
+    }
+
+    private var fileURL: URL { paths.cancelRequestsFile }
+    private var lockURL: URL { paths.root.appendingPathComponent("cancel-requests.lock") }
+
+    public func request(_ id: String) {
+        mutate { ids in
+            if !ids.contains(id) { ids.append(id) }
+            if ids.count > 64 { ids = Array(ids.suffix(64)) }
+        }
+    }
+
+    public func isRequested(_ id: String) -> Bool {
+        withLock { load().ids.contains(id) }
+    }
+
+    public func clear(_ id: String) {
+        mutate { ids in ids.removeAll { $0 == id } }
+    }
+
+    private func mutate(_ body: (inout [String]) -> Void) {
+        withLock {
+            var file = load()
+            body(&file.ids)
+            save(file)
+        }
+    }
+
+    private func withLock<T>(_ body: () -> T) -> T {
+        try? FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
+        if fd >= 0 { _ = flock(fd, LOCK_EX) }
+        defer {
+            if fd >= 0 {
+                flock(fd, LOCK_UN)
+                close(fd)
+            }
+        }
+        return body()
+    }
+
+    private func load() -> File {
+        guard let data = try? Data(contentsOf: fileURL),
+              let file = try? JSONDecoder().decode(File.self, from: data) else { return File() }
+        return file
+    }
+
+    private func save(_ file: File) {
+        guard let data = try? JSONEncoder().encode(file) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+}
+
+/// Runs an async operation while polling `isCancelled`; cancelling throws `CancellationError`
+/// (URLSession reports its own task cancellation as `URLError.cancelled`, normalised here).
+public enum CancellableOperation {
+    public static func run<T: Sendable>(isCancelled: (@Sendable () async -> Bool)?,
+                                        _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        guard let isCancelled else { return try await operation() }
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                while !Task.isCancelled {
+                    if await isCancelled() { throw CancellationError() }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+                throw CancellationError()
+            }
+            defer { group.cancelAll() }
+            do {
+                guard let result = try await group.next() else { throw CancellationError() }
+                return result
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            }
+        }
     }
 }
 

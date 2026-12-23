@@ -266,8 +266,17 @@ public actor BHPanClient: RemoteAPI {
     // MARK: - Transfer
 
     public func upload(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64) async throws -> UploadedFile {
+        try await uploadCancellable(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL,
+                                    length: length, isCancelled: nil)
+    }
+
+    public func uploadCancellable(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64,
+                                  isCancelled: (@Sendable () async -> Bool)?) async throws -> UploadedFile {
+        try Task.checkCancellation()
+        if let isCancelled, await isCancelled() { throw CancellationError() }
         if length > 8 * 1024 * 1024 {
-            return try await uploadChunked(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL, length: length)
+            return try await uploadChunked(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL,
+                                           length: length, isCancelled: isCancelled)
         }
         var beginBody: [String: Any] = [
             "docid": existingDocId ?? parent,
@@ -292,18 +301,23 @@ public actor BHPanClient: RemoteAPI {
                 request.setValue(String(line[range.upperBound...]), forHTTPHeaderField: String(line[..<range.lowerBound]))
             }
         }
-        let (responseData, response) = try await http.upload(for: request, fromFile: fileURL)
+        let http = self.http
+        let (responseData, response) = try await CancellableOperation.run(isCancelled: isCancelled) {
+            try await http.upload(for: request, fromFile: fileURL)
+        }
         guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             throw APIError(status: status, code: nil, message: "上传内容失败: \(String(decoding: responseData.prefix(160), as: UTF8.self))")
         }
+        if let isCancelled, await isCancelled() { throw CancellationError() }
         _ = try await send("POST", "/file/osendupload", body: ["docid": begin.docid, "rev": begin.rev])
         return UploadedFile(docid: begin.docid, rev: begin.rev, size: length, name: name)
     }
 
     /// Multipart upload (4 MB parts): init -> osuploadpart (signed PUT URLs) -> upload parts ->
     /// oscompleteupload (multipart/mixed XML + finalize authrequest) -> osendupload.
-    private func uploadChunked(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64) async throws -> UploadedFile {
+    private func uploadChunked(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64,
+                               isCancelled: (@Sendable () async -> Bool)? = nil) async throws -> UploadedFile {
         var initBody: [String: Any] = ["length": length]
         if let existingDocId {
             initBody["docid"] = existingDocId
@@ -330,6 +344,8 @@ public actor BHPanClient: RemoteAPI {
         defer { try? handle.close() }
         var partinfo: [String: [Any]] = [:]
         for index in 1...partCount {
+            try Task.checkCancellation()
+            if let isCancelled, await isCancelled() { throw CancellationError() }
             guard let entry = authrequests[String(index)], entry.count >= 2, let url = URL(string: entry[1]) else {
                 throw APIError(status: 0, code: nil, message: "分片上传地址无效")
             }
@@ -345,9 +361,13 @@ public actor BHPanClient: RemoteAPI {
             }
             var etag: String?
             var lastError: Error?
+            let http = self.http
             for _ in 0..<3 {
+                if let isCancelled, await isCancelled() { throw CancellationError() }
                 do {
-                    let (_, response) = try await http.upload(for: request, from: chunk)
+                    let (_, response) = try await CancellableOperation.run(isCancelled: isCancelled) {
+                        try await http.upload(for: request, from: chunk)
+                    }
                     guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
                         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                         throw APIError(status: status, code: nil, message: "上传分片失败 (HTTP \(status))")
@@ -358,6 +378,8 @@ public actor BHPanClient: RemoteAPI {
                     }
                     lastError = nil
                     break
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
                     lastError = error
                 }
@@ -365,6 +387,7 @@ public actor BHPanClient: RemoteAPI {
             if let lastError { throw lastError }
             partinfo["\(index)"] = [etag ?? "", chunk.count]
         }
+        if let isCancelled, await isCancelled() { throw CancellationError() }
         let completeData = try await sendRawBody("POST", "/file/oscompleteupload",
                                                  body: ["partinfo": partinfo, "docid": initResponse.docid,
                                                         "rev": initResponse.rev, "uploadid": initResponse.uploadid])
@@ -394,16 +417,27 @@ public actor BHPanClient: RemoteAPI {
             }
         }
         finalize.httpBody = Data(xml.utf8)
-        let (finalizeData, finalizeResponse) = try await http.data(for: finalize)
+        if let isCancelled, await isCancelled() { throw CancellationError() }
+        let http = self.http
+        let (finalizeData, finalizeResponse) = try await CancellableOperation.run(isCancelled: isCancelled) {
+            try await http.data(for: finalize)
+        }
         guard let finalizeHTTP = finalizeResponse as? HTTPURLResponse, (200..<300).contains(finalizeHTTP.statusCode) else {
             let status = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
             throw APIError(status: status, code: nil, message: "完成上传失败: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))")
         }
+        if let isCancelled, await isCancelled() { throw CancellationError() }
         _ = try await send("POST", "/file/osendupload", body: ["docid": initResponse.docid, "rev": initResponse.rev])
         return UploadedFile(docid: initResponse.docid, rev: initResponse.rev, size: length, name: name)
     }
 
     public func download(docid: String, to destination: URL) async throws -> Int64 {
+        try await downloadCancellable(docid: docid, to: destination, isCancelled: nil)
+    }
+
+    public func downloadCancellable(docid: String, to destination: URL, isCancelled: (@Sendable () async -> Bool)?) async throws -> Int64 {
+        try Task.checkCancellation()
+        if let isCancelled, await isCancelled() { throw CancellationError() }
         let data = try await send("POST", "/file/osdownload", body: ["docid": docid, "authtype": "QUERY_STRING"])
         struct Response: Decodable {
             let authrequest: [String]
@@ -413,11 +447,15 @@ public actor BHPanClient: RemoteAPI {
         guard response.authrequest.count >= 2, let url = URL(string: response.authrequest[1]) else {
             throw APIError(status: 0, code: nil, message: "下载地址无效")
         }
-        let (temporary, urlResponse) = try await http.download(from: url)
+        let http = self.http
+        let (temporary, urlResponse) = try await CancellableOperation.run(isCancelled: isCancelled) {
+            try await http.download(from: url)
+        }
         guard let httpResponse = urlResponse as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
             let status = (urlResponse as? HTTPURLResponse)?.statusCode ?? 0
             throw APIError(status: status, code: nil, message: "下载失败 (HTTP \(status))")
         }
+        if let isCancelled, await isCancelled() { throw CancellationError() }
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         if fm.fileExists(atPath: destination.path) {

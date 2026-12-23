@@ -50,6 +50,7 @@ final class AppModel: ObservableObject {
     @Published var searchBusy = false
     @Published var searchMessage: String?
     @Published var cacheClearMessage: String?
+    @Published var cancellingTransferIDs: Set<String> = []
 
     let paths: BHPanPaths
     private let sessionStore: SessionStore
@@ -153,6 +154,10 @@ final class AppModel: ObservableObject {
             notifyNewTransfers(snapshot.recent)
             onStatusChange?()
         }
+        let activeIds = Set(snapshot.active.map(\.id))
+        if !cancellingTransferIDs.isSubset(of: activeIds) {
+            cancellingTransferIDs.formIntersection(activeIds)
+        }
         drainPendingActions()
         if tick % 2 == 0 {
             refreshExtensionState()
@@ -186,7 +191,7 @@ final class AppModel: ObservableObject {
     private func notifyNewTransfers(_ recent: [TransferRecord]) {
         for record in recent where !notifiedTransfers.contains(record.id) {
             notifiedTransfers.insert(record.id)
-            guard record.endedAt != nil else { continue }
+            guard record.endedAt != nil, record.cancelled != true else { continue }
             let duration = (record.endedAt ?? record.startedAt) - record.startedAt
             let long = duration >= 3 || record.size >= 4 * 1024 * 1024
             if record.ok != true || long {
@@ -413,7 +418,10 @@ final class AppModel: ObservableObject {
     }
 
     func signalFinderRefresh() {
-        FinderLocation.signalChange()
+        var extras = Array(enabledIds)
+        extras += LibraryCategory.allCases.map { FinderIdentifiers.category($0) }
+        extras.append(FinderIdentifiers.links)
+        FinderLocation.signalChange(extra: extras)
         updateStatus(L10n.t("已刷新", "Refreshed"))
     }
 
@@ -509,8 +517,8 @@ final class AppModel: ObservableObject {
             }
             _ = try await ShareLinkImporter.importLink(link, linkClient: shareLinkClient, api: api,
                                                        intoParent: personal.id, name: link.title)
-            linkMessage = L10n.t("已保存到「\\(personal.name)」", "Saved to \(personal.name)")
-            FinderLocation.signalChange()
+            linkMessage = L10n.t("已保存到「\(personal.name)」", "Saved to \(personal.name)")
+            FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
         } catch {
             linkMessage = error.localizedDescription
         }
@@ -604,6 +612,12 @@ final class AppModel: ObservableObject {
         manager.requestDownloadForItem(withIdentifier: NSFileProviderItemIdentifier(identifier), requestedRange: nil) { _ in }
     }
 
+    func cancelTransfer(_ record: TransferRecord) {
+        guard activity.active.contains(where: { $0.id == record.id }) else { return }
+        cancellingTransferIDs.insert(record.id)
+        CancelRequestStore(paths: paths).request(record.id)
+    }
+
     func clearDownloadedCache() async {
         guard let manager = FinderLocation.manager else {
             cacheClearMessage = L10n.t("Finder 位置不可用", "Finder location unavailable")
@@ -679,7 +693,7 @@ final class AppModel: ObservableObject {
                 let libraries = try await api.allLibraries()
                 guard let personal = libraries.first(where: { $0.category == .personal }) ?? libraries.first else { return }
                 _ = try await api.uploadDirectory(at: url, parentDocid: personal.id)
-                FinderLocation.signalChange()
+                FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
                 updateStatus(statusLine())
             } catch {
                 lastError = error.localizedDescription

@@ -327,6 +327,16 @@ public enum UploadConflict {
         let stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
         return ext.isEmpty ? "\(stem) (conflict \(stamp))" : "\(stem) (conflict \(stamp)).\(ext)"
     }
+
+    public static func hasConflict(remote: [DirEntry], existingDocid: String, cachedRev: String) -> Bool {
+        guard !cachedRev.isEmpty else { return false }
+        let leaf = FinderIdentifiers.docidLeaf(existingDocid)
+        let match = remote.first { entry in
+            entry.docid == existingDocid || (!leaf.isEmpty && FinderIdentifiers.docidLeaf(entry.docid) == leaf)
+        }
+        guard let match, !match.rev.isEmpty else { return false }
+        return match.rev != cachedRev
+    }
 }
 
 public extension RemoteAPI {
@@ -334,16 +344,11 @@ public extension RemoteAPI {
     /// in that case the local edit is uploaded as a timestamped conflict copy instead.
     func uploadResolvingConflict(parentDocid: String?, name: String, existingDocid: String, cachedRev: String,
                                  fileURL: URL, length: Int64) async throws -> ConflictUploadOutcome {
-        if let parentDocid, !cachedRev.isEmpty, let remote = try? await listDir(docid: parentDocid) {
-            let leaf = FinderIdentifiers.docidLeaf(existingDocid)
-            let match = remote.first { entry in
-                entry.docid == existingDocid || (!leaf.isEmpty && FinderIdentifiers.docidLeaf(entry.docid) == leaf)
-            }
-            if let match, !match.rev.isEmpty, match.rev != cachedRev {
-                let copyName = UploadConflict.name(for: name)
-                let uploaded = try await upload(parent: parentDocid, name: copyName, existingDocId: nil, fileURL: fileURL, length: length)
-                return .conflictCopy(uploaded, name: copyName)
-            }
+        if let parentDocid, let remote = try? await listDir(docid: parentDocid),
+           UploadConflict.hasConflict(remote: remote, existingDocid: existingDocid, cachedRev: cachedRev) {
+            let copyName = UploadConflict.name(for: name)
+            let uploaded = try await upload(parent: parentDocid, name: copyName, existingDocId: nil, fileURL: fileURL, length: length)
+            return .conflictCopy(uploaded, name: copyName)
         }
         let uploaded = try await upload(parent: parentDocid ?? existingDocid, name: name, existingDocId: existingDocid,
                                         fileURL: fileURL, length: length)
@@ -352,6 +357,22 @@ public extension RemoteAPI {
 }
 
 public extension BHPanClient {
+    func uploadResolvingConflict(parentDocid: String?, name: String, existingDocid: String, cachedRev: String,
+                                 fileURL: URL, length: Int64,
+                                 isCancelled: (@Sendable () async -> Bool)?) async throws -> ConflictUploadOutcome {
+        if let parentDocid, let remote = try? await listDir(docid: parentDocid),
+           UploadConflict.hasConflict(remote: remote, existingDocid: existingDocid, cachedRev: cachedRev) {
+            let copyName = UploadConflict.name(for: name)
+            let uploaded = try await uploadCancellable(parent: parentDocid, name: copyName, existingDocId: nil,
+                                                       fileURL: fileURL, length: length, isCancelled: isCancelled)
+            return .conflictCopy(uploaded, name: copyName)
+        }
+        let uploaded = try await uploadCancellable(parent: parentDocid ?? existingDocid, name: name,
+                                                   existingDocId: existingDocid, fileURL: fileURL, length: length,
+                                                   isCancelled: isCancelled)
+        return .overwritten(uploaded)
+    }
+
     /// Recursively uploads a local directory under `parentDocid`, creating a uniquely named folder.
     func uploadDirectory(at localDir: URL, parentDocid: String) async throws -> String {
         let name = try await ShareLinkImporter.uniqueName(base: localDir.lastPathComponent, in: parentDocid, api: self)

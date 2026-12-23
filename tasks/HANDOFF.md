@@ -1,14 +1,13 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.6.0)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.6.1)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.6.0 (ten UX features: own share links, save link
-   to drive, search, conflict copies, revisions/restore, pins + clear cache, transfer
-   notifications/retry, favourites, web/copy Finder actions, chunked + folder uploads).
-3. `./scripts/verify.sh` (90 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.6.0.zip`.
+2. `git log --oneline -5` → HEAD: v0.6.1 (v0.6.0's ten UX features + in-flight transfer
+   cancel and a Finder Refresh action / wider Refresh Finder signalling).
+3. `./scripts/verify.sh` (94 tests, 5 suites) — green. `./scripts/build_app.sh` builds
+   `dist/BHPan-0.6.1.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
@@ -16,13 +15,16 @@ Resume checklist for a fresh session (profile `macos-swift`, repo
    (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
    AGENTS.md timed out earlier, do not retry without consent.)
 
-## v0.6.0 notes
+## v0.6.1 notes
 
-- New state files: `owned-links.json` (0600), `favorites.json` (0600), `pins.json`
-  (0600), `action-queue.json` (extension → app UI actions; drained each second).
-- 8 Finder actions in Info.plist; new item `userInfo` keys (canPin/canFavorite/
-  canOpenWeb/canCopyLink) appear after the daemon re-enumerates a folder (FPFS caches
-  item metadata; `fileproviderctl evaluate` showed old cached userInfo until refreshed).
+- New state file: `cancel-requests.json` (0600, flock, `CancelRequestStore`). The
+  extension polls it every 250 ms during transfers and aborts the URL session; cancelled
+  records carry `ok=false, cancelled=true`. Daemon may briefly retry a cancelled fetch.
+- Finder actions now 9: download, evict, pin, unpin, favoriteAdd, favoriteRemove,
+  openWeb, copyLink, refresh. Their `userInfo` keys appear after the daemon
+  re-enumerates a folder (FPFS caches item metadata; `fileproviderctl evaluate` showed
+  old cached userInfo until refreshed).
+- `BHPanApp --probe-list` on a dataless file verified cancel end-to-end on the 170 MB zip.
 - Extension `modify` no longer blind-overwrites: `uploadResolvingConflict` (Core,
   unit-tested) uploads a timestamped conflict copy when remote rev moved.
 - Version retention caveat: fresh test files often only expose the current revision.

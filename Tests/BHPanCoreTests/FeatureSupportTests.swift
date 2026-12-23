@@ -143,11 +143,72 @@ struct FeatureSupportTests {
         #expect(noExt.hasSuffix(")"))
     }
 
+    @Test func cancelRequestStoreRoundTrip() throws {
+        let paths = tempPaths()
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = CancelRequestStore(paths: paths)
+        #expect(!store.isRequested("T1"))
+        store.request("T1")
+        store.request("T1")
+        #expect(store.isRequested("T1"))
+        store.request("T2")
+        #expect(store.isRequested("T2"))
+        store.clear("T1")
+        #expect(!store.isRequested("T1"))
+        #expect(store.isRequested("T2"))
+        store.clear("T2")
+        let attrs = try FileManager.default.attributesOfItem(atPath: paths.cancelRequestsFile.path)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    }
+
+    @Test func activityMarksCancelledTransfers() throws {
+        let paths = tempPaths()
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = ActivityStore(paths: paths)
+        let id = store.begin(kind: .download, name: "big.bin", size: 100, identifier: "gns:BIG")
+        store.end(id, ok: false, cancelled: true)
+        let snapshot = store.snapshot()
+        #expect(snapshot.active.isEmpty)
+        let record = try #require(snapshot.recent.first)
+        #expect(record.id == id)
+        #expect(record.ok == false)
+        #expect(record.cancelled == true)
+        #expect(record.itemIdentifier == "gns:BIG")
+        let completed = store.begin(kind: .upload, name: "small.txt", size: 1)
+        store.end(completed, ok: true)
+        #expect(store.snapshot().recent.first?.cancelled == nil)
+    }
+
+    @Test func cancellableOperationHonoursRequests() async throws {
+        let start = Date()
+        do {
+            _ = try await CancellableOperation.run(isCancelled: { Date().timeIntervalSince(start) > 0.05 }) {
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                return 1
+            }
+            Issue.record("expected cancellation")
+        } catch is CancellationError {
+            #expect(Date().timeIntervalSince(start) < 3)
+        }
+        let value = try await CancellableOperation.run(isCancelled: { false }) { 42 }
+        #expect(value == 42)
+    }
+
+    @Test func conflictDetectionFromDirectoryListing() {
+        let now = Date()
+        let entry = DirEntry(docid: "gns://LIB/D/FILE", name: "a.txt", isDir: false, size: 3, rev: "rev2", modified: now)
+        #expect(UploadConflict.hasConflict(remote: [entry], existingDocid: "gns://OLD/FILE", cachedRev: "rev1"))
+        #expect(!UploadConflict.hasConflict(remote: [entry], existingDocid: entry.docid, cachedRev: "rev2"))
+        #expect(!UploadConflict.hasConflict(remote: [entry], existingDocid: entry.docid, cachedRev: ""))
+        #expect(!UploadConflict.hasConflict(remote: [], existingDocid: entry.docid, cachedRev: "rev1"))
+    }
+
     @Test func transferRecordDecodesLegacyWithoutIdentifier() throws {
         let legacy = #"{"id":"T1","kind":"download","name":"a.pdf","size":12,"startedAt":100.0,"endedAt":101.0,"ok":true}"#
         let record = try JSONDecoder().decode(TransferRecord.self, from: Data(legacy.utf8))
         #expect(record.id == "T1")
         #expect(record.itemIdentifier == nil)
+        #expect(record.cancelled == nil)
         let modern = TransferRecord(id: "T2", kind: .upload, name: "b.pdf", size: 5, itemIdentifier: "gns:B")
         let encoded = try JSONEncoder().encode(modern)
         let decoded = try JSONDecoder().decode(TransferRecord.self, from: encoded)

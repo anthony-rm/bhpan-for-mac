@@ -35,6 +35,7 @@ public struct BHPanPaths: Sendable {
     public var favoritesFile: URL { root.appendingPathComponent("favorites.json") }
     public var pinsFile: URL { root.appendingPathComponent("pins.json") }
     public var actionsFile: URL { root.appendingPathComponent("action-queue.json") }
+    public var cancelRequestsFile: URL { root.appendingPathComponent("cancel-requests.json") }
     public var tempDir: URL { root.appendingPathComponent("tmp", isDirectory: true) }
 
     public func ensureRoot() throws {

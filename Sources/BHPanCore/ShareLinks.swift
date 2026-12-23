@@ -291,6 +291,13 @@ public actor ShareLinkClient {
     }
 
     public func download(_ link: ShareLink, docid: String, rev: String?, to destination: URL) async throws -> Int64 {
+        try await downloadCancellable(link, docid: docid, rev: rev, to: destination, isCancelled: nil)
+    }
+
+    public func downloadCancellable(_ link: ShareLink, docid: String, rev: String?, to destination: URL,
+                                    isCancelled: (@Sendable () async -> Bool)?) async throws -> Int64 {
+        try Task.checkCancellation()
+        if let isCancelled, await isCancelled() { throw CancellationError() }
         var body: [String: Any] = ["docid": docid, "authtype": "QUERY_STRING", "use_https": true]
         if let rev, !rev.isEmpty { body["rev"] = rev }
         let data = try await apiData(link: link, method: "POST", path: "/api/efast/v1/file/osdownload", body: body)
@@ -309,11 +316,15 @@ public actor ShareLinkClient {
                 request.setValue(String(line[range.upperBound...]), forHTTPHeaderField: String(line[..<range.lowerBound]))
             }
         }
-        let (temporary, urlResponse) = try await http.download(for: request)
+        let http = self.http
+        let (temporary, urlResponse) = try await CancellableOperation.run(isCancelled: isCancelled) {
+            try await http.download(for: request)
+        }
         guard let httpResponse = urlResponse as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
             let status = (urlResponse as? HTTPURLResponse)?.statusCode ?? 0
             throw ShareLinkError.api("下载失败 (HTTP \(status))")
         }
+        if let isCancelled, await isCancelled() { throw CancellationError() }
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         if fm.fileExists(atPath: destination.path) {

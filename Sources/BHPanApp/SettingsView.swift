@@ -115,16 +115,32 @@ struct SettingsView: View {
                         Text(Fmt.bytes(record.size))
                             .foregroundColor(.secondary)
                     }
+                    if model.cancellingTransferIDs.contains(record.id) {
+                        Text(L10n.t("取消中…", "Cancelling…"))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else {
+                        Button(L10n.t("取消", "Cancel")) {
+                            model.cancelTransfer(record)
+                        }
+                        .font(.caption)
+                    }
                 }
             }
             ForEach(recent) { record in
+                let cancelled = record.cancelled == true
                 HStack(spacing: 8) {
-                    Image(systemName: record.ok == true ? "checkmark.circle" : "xmark.circle")
-                        .foregroundColor(record.ok == true ? .green : .red)
+                    Image(systemName: cancelled ? "slash.circle" : (record.ok == true ? "checkmark.circle" : "xmark.circle"))
+                        .foregroundColor(cancelled ? .orange : (record.ok == true ? .green : .red))
                     Text(record.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundColor(.secondary)
+                    if cancelled {
+                        Text(L10n.t("已取消", "Cancelled"))
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
                     Spacer()
                     if record.size > 0 {
                         Text(Fmt.bytes(record.size))
@@ -134,7 +150,7 @@ struct SettingsView: View {
                     Text(Fmt.clock(record.startedDate))
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    if record.kind == .download && record.ok != true && record.itemIdentifier != nil {
+                    if record.kind == .download && !cancelled && record.ok != true && record.itemIdentifier != nil {
                         Button(L10n.t("重试", "Retry")) {
                             model.retryTransfer(record)
                         }

@@ -17,7 +17,7 @@ DIST="${ROOT}/dist"
 APP="${DIST}/BHPan.app"
 APPEX="${APP}/Contents/PlugIns/BHPanFileProvider.appex"
 SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64)
-VERSION="${VERSION:-0.6.0}"
+VERSION="${VERSION:-0.6.1}"
 APP_GROUP="group.com.anthonyrm.bhpan"
 
 fail() { echo "error: $*" >&2; exit 1; }
@@ -153,6 +153,12 @@ cat > "${APPEX}/Contents/Info.plist" <<PLIST
         <key>NSExtensionFileProviderActionActivationRule</key>
         <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canCopyLink == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
       </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionIdentifier</key><string>com.anthonyrm.bhpan.action.refresh</string>
+        <key>NSExtensionFileProviderActionName</key><string>ACTION_REFRESH</string>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>SUBQUERY ( fileproviderItems, \$item, \$item.userInfo.canRefresh == YES ).@count == 1 &amp;&amp; SUBQUERY ( fileproviderItems, \$item, \$item != nil ).@count == 1</string>
+      </dict>
     </array>
   </dict>
 </dict>
@@ -169,6 +175,7 @@ cat > "${APPEX}/Contents/Resources/en.lproj/Localizable.strings" <<'STRINGS'
 "ACTION_FAVORITE_REMOVE" = "Remove from Favorites";
 "ACTION_OPEN_WEB" = "Open in Web";
 "ACTION_COPY_LINK" = "Copy Link";
+"ACTION_REFRESH" = "Refresh";
 STRINGS
 cat > "${APPEX}/Contents/Resources/zh-Hans.lproj/Localizable.strings" <<'STRINGS'
 "ACTION_DOWNLOAD" = "下载到本机";
@@ -179,6 +186,7 @@ cat > "${APPEX}/Contents/Resources/zh-Hans.lproj/Localizable.strings" <<'STRINGS
 "ACTION_FAVORITE_REMOVE" = "从收藏移除";
 "ACTION_OPEN_WEB" = "在网页中打开";
 "ACTION_COPY_LINK" = "复制链接";
+"ACTION_REFRESH" = "刷新";
 STRINGS
 
 WORK="$(mktemp -d -t bhpan-sign)"

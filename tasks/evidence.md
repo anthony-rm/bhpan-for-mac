@@ -429,3 +429,30 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
 - Infra: `BHPanApp --probe-write <path> <text>` (coordinated write, used for conflict
   attempt), `--probe-signal [itemId]` optional container signal. 90 tests in 5 suites
   pass; `scripts/build_app.sh` VERSION 0.6.0; 8 FileProvider actions plist-validated.
+
+## v0.6.1 — transfer cancel + refresh visibility (2026-12-23)
+
+- Transfer cancellation: `CancelRequestStore` (`cancel-requests.json` 0600, flock) and
+  `TransferRecord.cancelled` / `ActivityStore.end(cancelled:)`; `CancellableOperation`
+  polls `isCancelled` every 250 ms and normalises URLSession cancellation to
+  `CancellationError`. `BHPanClient.uploadCancellable/downloadCancellable` (chunked upload
+  checks between/inside parts) and `ShareLinkClient.downloadCancellable`; extension
+  `fetch`/`fetchLinkContent`/`create`/`modify` abort with `NSUserCancelledError`,
+  mark the activity record `ok=false, cancelled=true`, clear the request, remove the
+  temp file.
+- Live-verified end-to-end: started a FileProvider read of the existing 170 MB dataless
+  `73246201-安泰-传感器.zip` via `--probe-list`, wrote an app-style cancel request for
+  the active transfer id → probe exited in 0.15 s with
+  `coord error: The operation was cancelled.`, recent record has `cancelled=True`,
+  `cancel-requests.json` cleared to `{"ids":[]}`, `fileproviderctl evaluate` still
+  `isDownloaded = 0`. The daemon retried the cancelled fetch twice (new transfer ids),
+  both cancelled, then stopped — documented as a limitation.
+- Settings activity list: Cancel / 取消中… on active rows, cancelled recents in orange
+  with 已取消, Retry hidden for cancelled, notifications skip cancelled transfers.
+- Refresh: `FPAction.refresh` (`com.anthonyrm.bhpan.action.refresh`, `userInfo.canRefresh`)
+  resolves the item's folder/parent and signals folder + parent + workingSet (+ root for
+  categories); menu-bar Refresh Finder / 刷新 now also signals enabled libraries,
+  categories and 共享链接; link import and folder upload signal the personal library.
+- 94 tests in 5 suites (added CancelRequestStore, cancelled activity, CancellableOperation,
+  conflict-decision and legacy decode checks); Info.plist now has 9 actions
+  (plutil-validated).

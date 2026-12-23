@@ -50,10 +50,13 @@ enum FinderLocation {
         }
     }
 
-    static func signalChange() {
+    static func signalChange(extra: [String] = []) {
         guard let manager else { return }
         manager.signalEnumerator(for: .rootContainer) { _ in }
         manager.signalEnumerator(for: .workingSet) { _ in }
+        for id in Set(extra) where !id.isEmpty && id != FinderIdentifiers.root && id != FinderIdentifiers.workingSet {
+            manager.signalEnumerator(for: NSFileProviderItemIdentifier(id)) { _ in }
+        }
     }
 
     static func visibleURL(for identifier: String) async -> URL? {
