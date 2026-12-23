@@ -552,3 +552,14 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   has no icon API in the SDK); verification: icns present in both bundles, plists report
   `CFBundleIconFile`, strict codesign passes, 95 tests in 5 suites. Visual Finder refresh
   not checked headlessly; restarting the app / Finder picks it up.
+
+## v0.7.6 — BUAA emblem app icon (2026-12-23)
+
+- Replaced the cloud glyph icon with the official Beihang University circular emblem
+  (blue-on-transparent 1024 px, Resources/BUAALogo.png) on a white disc over a blue
+  rounded-square tile; generated via `swift scripts/make_icon.swift <out.png>
+  Resources/BUAALogo.png` + sips/iconutil into Resources/AppIcon.icns (666K).
+  Visual check: centered, unclipped; fine calligraphy unreadable at 16 px but the
+  blue tile / white disc / emblem silhouette remains recognisable.
+- App + appex rebuilt with CFBundleIconFile=AppIcon; 95 tests in 5 suites. Finder icon
+  cache: relaunch/restart Finder to see the new emblem.

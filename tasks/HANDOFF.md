@@ -1,19 +1,26 @@
-# Handoff — bhpan-for-mac (state at 2026-12-23, v0.7.5)
+# Handoff — bhpan-for-mac (state at 2026-12-23, v0.7.6)
 
 Resume checklist for a fresh session (profile `macos-swift`, repo
 `/Users/anthonyrm/Projets/bhpan-for-mac`):
 
 1. Read `AGENTS.md`, then `tasks/evidence.md` tail and this file.
-2. `git log --oneline -5` → HEAD: v0.7.5 (custom app icon for the Finder location /
-   app; on top of v0.7.4 timestamps and v0.7.3 picker removal).
+2. `git log --oneline -5` → HEAD: v0.7.6 (BUAA emblem app icon; v0.7.5 introduced icon
+   bundling, v0.7.4 timestamps, v0.7.3 picker removal).
 3. `./scripts/verify.sh` (95 tests, 5 suites) — green. `./scripts/build_app.sh` builds
-   `dist/BHPan-0.7.5.zip`.
+   `dist/BHPan-0.7.6.zip`.
 4. Do **not** launch the app / screenshots without asking; the user was interrupted by test
    GUI instances. `BHPAN_HOME=<dir>` isolates data for CLI/tests. Headless hooks:
    `--probe-domain`, `--probe-root`, `--probe-signal [itemId]`, `--probe-list <path>`,
    `--probe-write <path> <text>`, `--probe-menu`.
    (AGENTS.md still says 76 tests / CLI list lacks link/share/search/etc. — edits to
    AGENTS.md timed out earlier, do not retry without consent.)
+
+## v0.7.6 notes
+
+- Icon source is `Resources/BUAALogo.png` (official emblem, blue on transparent);
+  regenerate `AppIcon.icns` with `swift scripts/make_icon.swift <out.png>
+  Resources/BUAALogo.png` then sips/iconutil (or reuse the existing icns). Restart Finder
+  if the Locations sidebar still shows the old cloud icon.
 
 ## v0.7.5 notes
 
