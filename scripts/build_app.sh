@@ -17,7 +17,7 @@ DIST="${ROOT}/dist"
 APP="${DIST}/BHPan.app"
 APPEX="${APP}/Contents/PlugIns/BHPanFileProvider.appex"
 SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64)
-VERSION="${VERSION:-0.7.6}"
+VERSION="${VERSION:-0.7.7}"
 APP_GROUP="group.com.anthonyrm.bhpan"
 
 fail() { echo "error: $*" >&2; exit 1; }
@@ -62,6 +62,7 @@ cp "${CLI_BIN}" "${APP}/Contents/MacOS/bhpan"
 cp "${EXT_BIN}" "${APPEX}/Contents/MacOS/BHPanFileProvider"
 cp "${ROOT}/Resources/AppIcon.icns" "${APP}/Contents/Resources/AppIcon.icns"
 cp "${ROOT}/Resources/AppIcon.icns" "${APPEX}/Contents/Resources/AppIcon.icns"
+cp "${ROOT}/Resources/BHPanSymbol.car" "${APPEX}/Contents/Resources/Assets.car"
 
 cat > "${APP}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -100,6 +101,13 @@ cat > "${APPEX}/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>CFBundleIcons</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleSymbolName</key><string>custom.bhpan</string>
+    </dict>
+  </dict>
   <key>NSExtension</key>
   <dict>
     <key>NSExtensionPointIdentifier</key><string>com.apple.fileprovider-nonui</string>

@@ -563,3 +563,22 @@ following on this machine (macOS 26A434 build, CLT only, ad-hoc signatures):
   blue tile / white disc / emblem silhouette remains recognisable.
 - App + appex rebuilt with CFBundleIconFile=AppIcon; 95 tests in 5 suites. Finder icon
   cache: relaunch/restart Finder to see the new emblem.
+
+## v0.7.7 — BUAA emblem as Finder sidebar symbol (2026-12-23)
+
+- Root cause: Finder sidebar/Locations icon for a FileProvider domain is NOT the host
+  app icon; it comes from `CFBundleIcons > CFBundlePrimaryIcon > CFBundleSymbolName` in
+  the **File Provider extension** Info.plist (Apple: "Setting the Finder Sidebar Icon").
+  We had no such key, hence the generic folder glyph.
+- Built a custom SF Symbol `custom.bhpan` from `Resources/BUAALogo.svg` (vector official
+  emblem): `scripts/make_symbol_template.py` converts its 60 paths (M/c/l/m/z) into a
+  Template v.7.0 SVG (three weight columns + guides); `scripts/make_symbol_car.m` drives
+  macOS's CoreThemeDefinition asset-catalog engine directly (no Xcode/actool) to produce
+  `Resources/BHPanSymbol.car`; `scripts/make_symbol.sh` wraps both. Appex Info.plist now
+  has `CFBundleIcons.CFBundlePrimaryIcon.CFBundleSymbolName = custom.bhpan`, and
+  `Assets.car` is copied into the appex Resources.
+- Verified: engine validation accepted the template; `Bundle(path: appex).image(forResource:
+  "custom.bhpan")` returns a 15×14 template image; rendered preview shows the circular
+  emblem (double ring, Chinese/English lettering, 1952). 95 tests in 5 suites; build 0.7.7.
+  Finder sidebar may cache icons: restart Finder (Option-click → Relaunch) or re-enable
+  the extension to refresh.
