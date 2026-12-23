@@ -1,4 +1,4 @@
-name: ci
+name: CI
 
 on:
   push:
@@ -6,16 +6,22 @@ on:
   pull_request:
 
 jobs:
-  build:
-    runs-on: macos-14
+  verify:
+    # The same gate a local change must pass: module boundaries + build +
+    # the full Swift Testing suite.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
       - name: Toolchain
         run: swift --version
+
       - name: Verify (boundaries + build + tests)
         run: ./scripts/verify.sh
+
       - name: Build app bundle
         run: ./scripts/build_app.sh
+
       - uses: actions/upload-artifact@v4
         with:
           name: BHPan-app

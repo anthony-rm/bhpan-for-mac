@@ -9,7 +9,7 @@ public struct OwnedShareLink: Codable, Equatable, Identifiable, Sendable {
     public var url: String
     public var docid: String?
     public var isDir: Bool
-    /// Server-side path of the shared target (e.g. `安泰_73246201/Course`), when known.
+    /// Server-side path of the shared target (e.g. `个人文档库/Course`), when known.
     public var path: String?
     /// API `allow` list (`display`, `preview`, `download`, `create`, `modify`), when known.
     public var allow: [String]?

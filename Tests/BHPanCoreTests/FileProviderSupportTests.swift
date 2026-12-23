@@ -80,7 +80,7 @@ struct FileProviderSupportTests {
         #expect(record.modified == 1000)
         let dirEntry = DirEntry(docid: "gns://1/3", name: "folder", isDir: true, size: -1, rev: "", modified: .distantPast)
         #expect(FinderItemRecord.entryRecord(dirEntry, parentId: "gns:1").kind == .folder)
-        let library = FinderItemRecord.libraryRecord(Library(id: "gns://LIB1", name: "安泰", category: .personal))
+        let library = FinderItemRecord.libraryRecord(Library(id: "gns://LIB1", name: "个人文档库", category: .personal))
         #expect(library.id == "gns:LIB1")
         #expect(library.docid == "gns://LIB1")
     }

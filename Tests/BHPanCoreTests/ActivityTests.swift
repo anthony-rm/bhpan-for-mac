@@ -69,7 +69,7 @@ struct ActivityTests {
     @Test func cacheAnalyzerStatsAllocatedBytes() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("bhpan-cache-\(UUID().uuidString)", isDirectory: true)
-        let folder = root.appendingPathComponent("我的文档库/安泰_73246201/docs", isDirectory: true)
+        let folder = root.appendingPathComponent("我的文档库/个人文档库/docs", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let fileURL = folder.appendingPathComponent("note.txt")
         try Data(repeating: 0x41, count: 20_000).write(to: fileURL)
@@ -78,7 +78,7 @@ struct ActivityTests {
         let metadataFile = root.appendingPathComponent("metadata.json")
         let index = MetadataIndex(fileURL: metadataFile)
         let category = FinderItemRecord.categoryRecord(.personal)
-        let library = FinderItemRecord(id: "lib1", parentId: category.id, name: "安泰_73246201", isDir: true, size: -1, rev: "", modified: 0, kind: .library)
+        let library = FinderItemRecord(id: "lib1", parentId: category.id, name: "个人文档库", isDir: true, size: -1, rev: "", modified: 0, kind: .library)
         let docs = FinderItemRecord(id: "docs1", parentId: "lib1", name: "docs", isDir: true, size: -1, rev: "", modified: 0, kind: .folder)
         let note = FinderItemRecord(id: "note1", parentId: "docs1", name: "note.txt", isDir: false, size: 20_000, rev: "r", modified: 0, kind: .file)
         let missing = FinderItemRecord(id: "miss1", parentId: "docs1", name: "missing.txt", isDir: false, size: 10, rev: "r", modified: 0, kind: .file)

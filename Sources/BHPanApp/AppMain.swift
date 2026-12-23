@@ -91,7 +91,7 @@ enum BHPanAppMain {
             revisions.name = "lecture.pdf"
             probe("versions-empty", VersionsView(model: revisions), CGSize(width: 620, height: 480))
             revisions.revisions = [FileRevision(rev: "abcdef1234567890", name: "lecture.pdf", size: 2_400_000,
-                                                modified: Date(), editor: "73246201")]
+                                                modified: Date(), editor: "user")]
             probe("versions-list", VersionsView(model: revisions), CGSize(width: 620, height: 480))
             return
         }

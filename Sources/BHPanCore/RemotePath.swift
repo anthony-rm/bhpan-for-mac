@@ -29,7 +29,7 @@ public enum RemotePathError: Error, LocalizedError, Equatable {
     }
 }
 
-/// Resolves friendly paths like `我的文档库/安泰_73246201/folder/file.txt` or `folder/file.txt`
+/// Resolves friendly paths like `我的文档库/个人文档库/folder/file.txt` or `folder/file.txt`
 /// (bare paths are looked up in the user's personal library) into efast docids.
 public struct RemotePathResolver: Sendable {
     public let libraries: [Library]

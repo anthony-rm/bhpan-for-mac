@@ -2,7 +2,42 @@
 
 **北航云盘 as a native Finder location — on demand, with cloud-only placeholders, working sync, and a CLI.**
 
-A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDrive, iCloud) and a `bhpan` CLI. Sign in with BUAA SSO in your browser and your cloud appears under **Locations** in Finder as **北航云盘**. Files stay in the cloud until you open them or click **Download Now**; edits upload back; new files and folders are created on the server; deletions sync. No borrowed credentials, no AnyShare client dependency.
+An unofficial, free, open-source macOS client for Beihang University's 北航云盘 (`bhpan.buaa.edu.cn`, AnyShare 7): a menu-bar app, a Finder FileProvider location (**北航云盘**), and a `bhpan` CLI. Sign in with BUAA SSO in your browser and your cloud appears under **Locations** in Finder. Files stay in the cloud until you open them or click **Download Now**; edits upload back; new files and folders are created on the server; deletions sync. No AnyShare client dependency, no borrowed credentials, no third-party packages.
+
+> **This project is not official.** It is not affiliated with, endorsed by, or supported by Beihang University (BUAA) or AISHU Technology (爱数). 北航云盘 is BUAA's service and AnyShare is AISHU's product; this is an independent client that talks to the same service with your own account. Use it at your own risk.
+
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B-blue)
+![Swift 5.9](https://img.shields.io/badge/Swift-5.9-orange)
+![License: MIT](https://img.shields.io/badge/License-MIT-green)
+![Tests: 98](https://img.shields.io/badge/tests-98%20passing-brightgreen)
+
+Status: app version 0.10.0 (beta). Interface languages: 简体中文, English.
+
+## Why bhpan-for-mac?
+
+Every other client for 北航云盘 is a terminal tool (Python or Node), a wrapper around the official client's sync folder, or a small part of a multi-purpose campus app. None of them puts the drive where macOS users actually work: a real Finder location with cloud-only placeholders, right-click actions, shares and version history — plus a CLI that shares the same login.
+
+The official desktop client syncs, but its FileProvider mount is dataless and opaque (CLI tools reading cloud-only files get `EDEADLK` until an app materializes them), it has no CLI and no conflict visibility, and the author hit login and stale-cache failure modes that made sync untrustworthy. bhpan-for-mac was built to be a dependable second client: native Finder integration for daily use, and a scriptable `bhpan` command for everything else.
+
+## What's better here than in the other projects
+
+| | bhpan-for-mac | Official AnyShare / 北航云盘 client | Terminal clients (`dist_bhpan`, PanCLI / Pansh, `bhpan-cli`, Node SDKs, etc.) | Official-client wrappers (e.g. MCP sync-folder tools) |
+|---|---|---|---|---|
+| Native Finder location (FileProvider) | Yes — `北航云盘` under Locations, cloud-only placeholders with download badges | Yes, but opaque mount and known failure modes | No | No |
+| On-demand download, evict, and **Keep Offline** pins in Finder | Yes | Limited | No | No |
+| Finder right-click actions (download, share, version history, favourites, copy link, refresh) | Yes | No | No | No |
+| Finder writes: create, edit, rename, move, delete, conflict copies | Yes | Yes | Terminal only | Limited |
+| Share links: create, edit permissions, revoke, subscribe and save to drive | Yes, from Finder or Settings | Web client | Some CLIs list/share | No |
+| Version history with one-click restore | Yes (Finder action + CLI) | Web only | No | No |
+| Search from Finder/Spotlight (macOS 26+) and from the menu bar / CLI | Yes | Web only | Some CLIs | No |
+| Menu-bar dashboard: quota, live transfers, offline items, cache size, session expiry | Yes | Minimal | No | No |
+| CLI sharing the app's login | Yes (`bhpan`) | No | Yes, but CLI only | No |
+| Browser SSO login by default, own OAuth client | Yes | Yes | Mixed; many use password or borrowed flows | Reuses official client login |
+| Zero third-party runtime dependencies | Yes — Swift package, no Python/Node/npm, no background service | Bundled vendor client | No (needs Python or Node) | Needs the official client |
+| Uses your own credentials only | Yes | Yes | Yes | Yes |
+
+What this means in practice: students who want their drive in Finder with the same controls as iCloud Drive or OneDrive use the app; scripts, servers and CI use the `bhpan` CLI without installing a GUI or the official client. The app and the CLI are one product sharing one login, not two separate projects.
 
 ## What it does
 
@@ -27,17 +62,29 @@ A small menu-bar app plus a Finder FileProvider extension (like AnyShare, OneDri
 
 ## Install
 
-Download `BHPan-<version>.zip` from Releases, unzip, then:
+### Download the app (unsigned, ad-hoc signed)
 
-```bash
-cp -R BHPan.app /Applications/
-xattr -dr com.apple.quarantine /Applications/BHPan.app     # ad-hoc signed: clear the download quarantine
-open /Applications/BHPan.app
-```
+[Download the latest release](https://github.com/anthony-rm/bhpan-for-mac/releases/latest) — a universal build for Apple Silicon and Intel, for macOS 13 Ventura or later.
 
-1. Sign in with **通过浏览器登录** (default) or 学号 + 密码.
-2. Click **Open System Settings** (it opens the right pane), find **bhpan** in the list and turn on its switch. The app notices the change by itself within a second — no restart.
-3. Open Finder → sidebar **Locations → 北航云盘**.
+bhpan-for-mac is free and open source, and the downloadable build is **not notarized by Apple** (there is no paid Developer ID certificate). macOS Gatekeeper will therefore warn the first time you open it. Only download bhpan-for-mac from this repository's Releases page.
+
+1. Download `BHPan-<version>.zip` and unzip it.
+2. Move `BHPan.app` to your Applications folder.
+3. First launch:
+   - **macOS 15 Sequoia or later:** double-click BHPan, dismiss the warning, then open **System Settings → Privacy & Security**, scroll to **Security**, click **Open Anyway**, authenticate, and click **Open Anyway** again.
+   - **macOS 13–14:** Control-click (or right-click) `BHPan.app` → **Open** → **Open**.
+   - **Terminal alternative** (removes or clears the download quarantine flag, works on all versions):
+
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/BHPan.app
+     open /Applications/BHPan.app
+     ```
+
+     If macOS says BHPan "is damaged and can't be opened", this is the quarantine flag talking — run the `xattr` command above, do not move the app to the Trash. Never disable Gatekeeper globally.
+   - The release notes include the zip's SHA-256 checksum; verify your download with `shasum -a 256 BHPan-<version>.zip`.
+4. Sign in with **通过浏览器登录** (default) or 学号 + 密码.
+5. Click **Open System Settings** (it opens the right pane), find **bhpan** in the list and turn on its switch. The app notices the change by itself within a second — no restart.
+6. Open Finder → sidebar **Locations → 北航云盘**.
 
 The menu-bar cloud icon shows state (`exclamationmark.icloud` when the location is not enabled yet or an error occurred; download/upload arrows while transfers run). Its menu shows the drive usage, running transfers, favourite quick locations, plus *Open in Finder*, *Search…*, *Upload Folder…*, *Refresh Finder*, *Settings…*, *Quit*.
 
@@ -47,8 +94,22 @@ Optional CLI:
 ln -sf /Applications/BHPan.app/Contents/MacOS/bhpan /usr/local/bin/bhpan
 bhpan login                 # 学号 + 密码 (or: bhpan login --browser)
 bhpan ls
-bhpan sync --root "我的文档库/安泰_73246201/some-folder" --dest ~/some-folder
+bhpan sync --root "我的文档库/个人文档库/some-folder" --dest ~/some-folder
 ```
+
+### Build from source
+
+**Requirements:** macOS 13 Ventura or later, and the Xcode Command Line Tools (`xcode-select --install`). No Xcode app needed, no Apple Developer account, no payment.
+
+```bash
+git clone https://github.com/anthony-rm/bhpan-for-mac.git
+cd bhpan-for-mac
+./scripts/verify.sh            # module boundaries + swift build + swift test (98 tests)
+./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-<version>.zip
+./scripts/build_app.sh --launch
+```
+
+The FileProvider extension is assembled without Xcode: a SwiftPM executable target linked with `-e _NSExtensionMain`, packed as `Contents/PlugIns/BHPanFileProvider.appex`, and ad-hoc signed with sandbox + app-group + a `home-relative-path` temporary exception for `Library/Application Support/BHPan/`. The extension shell (`dist/BHPan.app/Contents/MacOS/BHPanApp --remove-domain`) removes the Finder domain.
 
 ## How the Finder location behaves
 
@@ -78,15 +139,59 @@ State lives in `~/Library/Application Support/BHPan/` (`session.json` 0600, `con
 
 Mirror sync (optional, off by default) keeps the original conflict-copy behaviour: both-changed keeps a `name (conflict …).ext` copy, deletions require a baseline match, local deletions go to the Trash.
 
-## Build from source
+## How it's built
 
-```bash
-./scripts/verify.sh            # module boundaries + swift build + swift test (98 tests)
-./scripts/build_app.sh         # dist/BHPan.app (+ PlugIns/BHPanFileProvider.appex) + BHPan-0.10.0.zip
-./scripts/build_app.sh --launch
-```
+Four SwiftPM targets with boundaries enforced by `scripts/verify.sh` and CI:
 
-The FileProvider extension is assembled without Xcode: a SwiftPM executable target linked with `-e _NSExtensionMain`, packed as `Contents/PlugIns/BHPanFileProvider.appex`, and ad-hoc signed with sandbox + app-group + a `home-relative-path` temporary exception for `Library/Application Support/BHPan/`. The extension shell (`dist/BHPan.app/Contents/MacOS/BHPanApp --remove-domain`) removes the Finder domain.
+- **`Sources/BHPanCore`** — pure Foundation/Security: auth (`AuthCrypto`, `OAuthClient`), efast API client (`BHPanClient`), storage and session (`Storage`, `SharedContainer`, `SessionStore`, `SessionRefreshCoordinator`), `MetadataIndex` (Finder item cache), `ActivityStore` + `CacheAnalyzer`, and the mirror sync engine. Unit-tested without AppKit, FileProvider or a network.
+- **`Sources/BHPanFileProvider`** — the Finder extension (`NSFileProviderReplicatedExtension`); `FileProviderBackend` is the actor doing enumeration, fetch, upload and writes.
+- **`Sources/BHPanApp`** — the SwiftUI menu-bar app: onboarding, sidebar dashboard, share/favourites/search/versions windows, Liquid Glass controls with a macOS 13 fallback, bilingual `L10n`.
+- **`Sources/BHPanCLI`** — the `bhpan` command line, sharing the app's login and state directory.
+
+Tests use Swift Testing (98 tests, 5 suites) with a fake remote API and fake filesystem. CI runs `./scripts/verify.sh` and builds the app bundle on the `macos-15` runner.
+
+## Built with / prior art
+
+bhpan-for-mac is a clean-room Swift implementation. **No code from other AnyShare clients is bundled, required, or copied**, and the package builds with Apple's Command Line Tools alone.
+
+- **Apple frameworks and APIs** — FileProvider (`NSFileProviderReplicatedExtension`, `NSFileProviderCustomAction`, `NSFileProviderSearching`), Foundation, Security (RSA via `SecKey`), AppKit, SwiftUI, SwiftPM, Swift Testing.
+- **AnyShare 7 protocol** — the efast and OAuth2 HTTP APIs exposed by BUAA's instance, plus the public AISHU AnyShare open API reference (`developers.aishutech.com`). The app registers its own OAuth client at login and never borrows another client's credentials.
+- **Community projects in the same space** (none of these are dependencies; see them for terminal-first workflows and protocol notes):
+  - [xdedss/dist_bhpan](https://github.com/xdedss/dist_bhpan) — Python CLI for 北航云盘, suited to headless servers.
+  - [Fucov/Pansh](https://github.com/Fucov/Pansh) (formerly PanCLI) — Python AnyShare CLI with an interactive shell and multi-school host support.
+  - [YingkeSu/bhpan-cli](https://github.com/YingkeSu/bhpan-cli) — TypeScript CLI and shell, `npm install -g bhpan-cli`.
+  - [Extra2001/bhpan](https://github.com/Extra2001/bhpan) — Node.js SDK and CLI.
+  - [HTwoOhwater/anyshare-university-cli](https://github.com/HTwoOhwater/anyshare-university-cli) — zero-dependency Node CLI targeting AnyShare campuses.
+  - [StuHelper/stuhelper-storage-bhpan](https://github.com/StuHelper/stuhelper-storage-bhpan) — Go storage adapter for BHpan.
+  - [TH0RGOODMAN/buaa-drive-local-mcp](https://github.com/TH0RGOODMAN/buaa-drive-local-mcp) — Windows MCP/CLI over the official client's synced folder.
+
+If one of these projects helped you find an API detail, thank you — issues and corrections with protocol notes are welcome.
+
+## Roadmap / next goals
+
+- **Live remote changes** — FileProvider working-set notifications so edits made elsewhere appear in Finder without reopening or refreshing a folder.
+- **QuickLook previews and thumbnails** — `fetchThumbnails` / QuickLook support so cloud-only photos and PDFs preview without downloading the whole file.
+- **Multi-account** — more than one BUAA account in the same Mac session.
+- **Other AnyShare 7 schools** — make the server configurable, test against other university instances, and document what differs.
+- **Richer conflict handling** — keep the never-overwrite guarantee, and make conflict copies easier to find and resolve.
+- **Polish** — more translations, accessibility passes, and automated UI coverage; notarized builds if a Developer ID is ever available (the download will stay free and open source either way).
+- **CLI parity** — keep the terminal surface in step with every new Finder feature.
+
+## Contributing
+
+bhpan-for-mac is a small, friendly project and contributions are very welcome — code, translations, bug reports, protocol notes, docs, or just trying it on your account and telling us what felt awkward.
+
+Good first contributions:
+
+- **Translations:** the UI is 简体中文 + English; help adding or improving strings is welcome.
+- **Bug reports:** tell us macOS version, what you expected, what happened, and whether it reproduces in the CLI or Finder.
+- **Protocol notes for other AnyShare schools:** add a note or a test fixture if you can verify another instance.
+- **Finder UX:** action labels, onboarding clarity, empty states, keyboard flow.
+- **Tests:** extend the Swift Testing suites around OAuth, efast API parsing, the sync planner and conflict copies, metadata index, share links and activity tracking.
+
+Before opening a PR, read [CONTRIBUTING.md](CONTRIBUTING.md), run `./scripts/verify.sh`, and keep the module boundaries intact (`BHPanCore` stays Foundation/Security-only; only `BHPanApp` imports AppKit/SwiftUI; only `BHPanFileProvider` imports FileProvider). If you have a big idea, start an issue first so we can shape it together.
+
+**Never commit credentials, `session.json`, or personal library names.** State files and `tasks/` are gitignored for that reason.
 
 ## Limitations (honest)
 
@@ -102,4 +207,4 @@ The FileProvider extension is assembled without Xcode: a SwiftPM executable targ
 
 ## License
 
-MIT.
+[MIT](LICENSE) © 2026 Anthony RM. Not affiliated with Beihang University or AISHU Technology.

@@ -1,9 +1,25 @@
 .build/
+.swiftpm/
 dist/
+build/
 .DS_Store
 *.xcodeproj
 *.xcworkspace
-.swiftpm/
-/tasks/local/
+*.xcuserstate
+DerivedData/
+# Never commit app state or credentials
+session.json
+config.json
+metadata.json
+activity.json
+links.json
+owned-links.json
+favorites.json
+pins.json
+action-queue.json
+cancel-requests.json
+sync-state.json
+# Local working notes and agent context
 AGENTS.md
 docs/agents/
+tasks/

@@ -38,7 +38,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: root) }
     let paths = BHPanPaths(root: root)
 
-    let session = UserSession(server: "https://bhpan.buaa.edu.cn", account: "安泰_73246201",
+    let session = UserSession(server: "https://bhpan.buaa.edu.cn", account: "个人文档库",
                               clientId: "cid", clientSecret: "secret", redirectURI: "http://127.0.0.1:8765/callback",
                               accessToken: "access", refreshToken: "refresh",
                               expiresAt: Date(timeIntervalSince1970: 1_800_000_000), publicKeyPEM: "PEM")

@@ -773,7 +773,7 @@ enum Cli {
           sync [--root <远端目录> --dest <本地目录>] [--watch] [--json]
                                 同步已启用的文档库；或同步指定目录到本地
 
-        路径示例: 我的文档库/安泰_73246201/notes/  （裸路径默认在个人文档库内解析）
+        路径示例: 我的文档库/个人文档库/notes/  （裸路径默认在个人文档库内解析）
         数据目录: 默认 ~/Library/Application Support/BHPan，可用 BHPAN_HOME 覆盖
         """)
     }
