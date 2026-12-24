@@ -84,13 +84,13 @@ public enum ShareLinkError: Error, LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidURL: return "链接格式不正确"
-        case .notFound: return "链接不存在或已失效"
-        case .expired: return "链接已过期"
-        case .passwordRequired: return "该链接需要提取码"
-        case .wrongPassword: return "提取码不正确"
-        case .mobileVerification: return "该链接需要手机验证，暂不支持"
-        case .notAuthorized: return "链接访问令牌无效"
+        case .invalidURL: return L10n.t("链接格式不正确", "Invalid link format")
+        case .notFound: return L10n.t("链接不存在或已失效", "Link does not exist or is no longer valid")
+        case .expired: return L10n.t("链接已过期", "Link has expired")
+        case .passwordRequired: return L10n.t("该链接需要提取码", "This link requires an extraction code")
+        case .wrongPassword: return L10n.t("提取码不正确", "Incorrect extraction code")
+        case .mobileVerification: return L10n.t("该链接需要手机验证，暂不支持", "This link requires phone verification, which is not supported")
+        case .notAuthorized: return L10n.t("链接访问令牌无效", "Invalid link access token")
         case .api(let message): return message
         }
     }
@@ -217,7 +217,7 @@ public actor ShareLinkClient {
             throw ShareLinkError.invalidURL
         }
         let (data, response) = try await http.data(for: URLRequest(url: url))
-        guard let httpResponse = response as? HTTPURLResponse else { throw ShareLinkError.api("无效响应") }
+        guard let httpResponse = response as? HTTPURLResponse else { throw ShareLinkError.api(L10n.t("无效响应", "Invalid response")) }
         guard (200..<300).contains(httpResponse.statusCode) else {
             let (code, message) = Self.parseError(data)
             if code == 400007001 || httpResponse.statusCode == 404 { throw ShareLinkError.notFound }
@@ -307,7 +307,7 @@ public actor ShareLinkClient {
         }
         let response = try JSONDecoder().decode(Response.self, from: data)
         guard response.authrequest.count >= 2, let url = URL(string: response.authrequest[1]) else {
-            throw ShareLinkError.api("下载地址无效")
+            throw ShareLinkError.api(L10n.t("下载地址无效", "Invalid download address"))
         }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
@@ -322,7 +322,7 @@ public actor ShareLinkClient {
         }
         guard let httpResponse = urlResponse as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
             let status = (urlResponse as? HTTPURLResponse)?.statusCode ?? 0
-            throw ShareLinkError.api("下载失败 (HTTP \(status))")
+            throw ShareLinkError.api(L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))"))
         }
         if let isCancelled, await isCancelled() { throw CancellationError() }
         let fm = FileManager.default
@@ -355,7 +355,7 @@ public actor ShareLinkClient {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         let (data, response) = try await http.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else { throw ShareLinkError.api("无效响应") }
+        guard let httpResponse = response as? HTTPURLResponse else { throw ShareLinkError.api(L10n.t("无效响应", "Invalid response")) }
         if httpResponse.statusCode == 401 && !retried {
             invalidate(link.id)
             return try await apiData(link: link, method: method, path: path, body: body, retried: true)

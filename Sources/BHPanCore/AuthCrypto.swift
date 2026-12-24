@@ -9,8 +9,8 @@ public enum AuthCrypto {
 
         public var errorDescription: String? {
             switch self {
-            case .invalidKey: return "登录公钥解析失败"
-            case .encryptFailed(let m): return "密码加密失败: \(m)"
+            case .invalidKey: return L10n.t("登录公钥解析失败", "Could not parse the sign-in public key")
+            case .encryptFailed(let m): return L10n.t("密码加密失败: \(m)", "Could not encrypt the password: \(m)")
             }
         }
     }

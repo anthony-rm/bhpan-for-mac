@@ -21,10 +21,7 @@ struct SearchView: View {
                         .onSubmit { Task { await model.runSearch() } }
                     if !model.searchQuery.isEmpty {
                         Button {
-                            model.searchQuery = ""
-                            model.searchResults = []
-                            model.searchMessage = nil
-                            model.searchMessageIsError = false
+                            model.clearSearch()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 15))
@@ -78,6 +75,14 @@ struct SearchView: View {
                             Divider().padding(.leading, 42)
                         }
                     }
+                    if model.searchHasMore {
+                        Button(L10n.t("加载更多", "Load more")) {
+                            Task { await model.loadMoreSearchResults() }
+                        }
+                        .nativeButton()
+                        .padding(.vertical, 10)
+                        .disabled(model.searchBusy)
+                    }
                 }
             }
             .frame(maxHeight: .infinity)
@@ -86,36 +91,47 @@ struct SearchView: View {
     }
 
     private func resultRow(_ result: SearchResult) -> some View {
-        Button {
-            model.openSearchResult(result)
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: result.isDir ? "folder.fill" : "doc.fill")
-                    .foregroundStyle(AppTheme.brand)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(result.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let parent = result.parentPath, !parent.isEmpty {
-                        Text(parent.replacingOccurrences(of: "gns://", with: ""))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        HStack(spacing: 4) {
+            Button {
+                model.revealSearchResult(result)
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: result.isDir ? "folder.fill" : "doc.fill")
+                        .foregroundStyle(AppTheme.brand)
+                        .frame(width: 22)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(result.name)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        if let parent = result.parentPath, !parent.isEmpty {
+                            Text(parent.replacingOccurrences(of: "gns://", with: ""))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
                     }
+                    Spacer(minLength: 8)
+                    Text(result.isDir ? "—" : Fmt.bytes(result.size))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
-                Spacer(minLength: 8)
-                Text(result.isDir ? "—" : Fmt.bytes(result.size))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                .padding(.leading, 12)
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help(L10n.t("在访达中显示（未缓存时在网页中打开）", "Reveal in Finder (opens the web client if not cached)"))
+            Button {
+                model.openSearchResult(result)
+            } label: {
+                Image(systemName: "globe")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("在网页中打开", "Open in Web"))
+            .padding(.horizontal, 10)
         }
-        .buttonStyle(.plain)
-        .help(L10n.t("在网页中打开", "Open in Web"))
     }
 }

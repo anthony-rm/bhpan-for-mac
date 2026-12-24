@@ -83,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         } else if model.session == nil {
             symbol = "cloud"
+        } else if model.sessionExpired {
+            symbol = "exclamationmark.icloud"
         } else if !model.domainEnabled {
             symbol = "exclamationmark.icloud"
         } else if model.lastError != nil {
@@ -144,13 +146,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         }
         menu.addItem(.separator())
-        if model.session == nil {
-            menu.addItem(item(L10n.t("登录…", "Sign in…"), #selector(showLogin), symbol: "person.crop.circle"))
+        if model.session == nil || model.sessionExpired {
+            let title = model.sessionExpired ? L10n.t("重新登录…", "Sign In Again…") : L10n.t("登录…", "Sign in…")
+            menu.addItem(item(title, #selector(showLogin), symbol: "person.crop.circle"))
             menu.addItem(.separator())
-        } else {
+        }
+        if model.session != nil {
             menu.addItem(item(L10n.t("在 Finder 中打开", "Open in Finder"), #selector(openFinder), symbol: "folder"))
             menu.addItem(item(L10n.t("搜索…", "Search…"), #selector(showSearch), symbol: "magnifyingglass"))
-            menu.addItem(item(L10n.t("上传文件夹…", "Upload Folder…"), #selector(uploadFolder), symbol: "arrow.up.circle"))
+            menu.addItem(item(L10n.t("上传文件或文件夹…", "Upload Files or Folder…"), #selector(uploadFiles), symbol: "arrow.up.circle"))
             menu.addItem(item(L10n.t("刷新 Finder", "Refresh Finder"), #selector(refreshFinder), symbol: "arrow.clockwise"))
             if !model.domainEnabled {
                 menu.addItem(item(L10n.t("在系统设置中启用…", "Enable in System Settings…"),
@@ -202,8 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         model.revealPin(model.pins[sender.tag])
     }
 
-    @objc private func uploadFolder() {
-        model.chooseAndUploadFolder()
+    @objc private func uploadFiles() {
+        model.chooseAndUpload()
     }
 
     /// One chrome for every window: transparent titlebar over the glass backdrop,

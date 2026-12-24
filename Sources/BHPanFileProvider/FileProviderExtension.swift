@@ -164,6 +164,10 @@ actor FileProviderBackend {
 
     private var client: BHPanClient?
     private var clientAccountToken: String = ""
+    private var libraryCache: [LibraryCategory: (loadedAt: Date, libraries: [Library])] = [:]
+    private var pinsCache: (loadedAt: Date, pins: [PinRecord])?
+    private static let libraryCacheTTL: TimeInterval = 30
+    private static let pinsCacheTTL: TimeInterval = 2
 
     init(domain: NSFileProviderDomain) {
         self.domain = domain
@@ -175,6 +179,7 @@ actor FileProviderBackend {
         self.activity = ActivityStore(paths: paths)
         self.shareLinkStore = ShareLinkStore(paths: paths)
         self.shareLinkClient = ShareLinkClient()
+        L10n.apply(configStore.load().language)
     }
 
     static func debugLog(_ paths: BHPanPaths, _ message: String) {
@@ -228,14 +233,52 @@ actor FileProviderBackend {
         return updated
     }
 
+    private func currentPins() -> [PinRecord] {
+        if let cached = pinsCache, Date().timeIntervalSince(cached.loadedAt) < Self.pinsCacheTTL {
+            return cached.pins
+        }
+        let pins = PinStore(paths: paths).load()
+        pinsCache = (Date(), pins)
+        return pins
+    }
+
+    private func invalidatePinsCache() {
+        pinsCache = nil
+    }
+
     func libraries(in category: LibraryCategory) async throws -> [Library] {
+        if let cached = libraryCache[category], Date().timeIntervalSince(cached.loadedAt) < Self.libraryCacheTTL {
+            return cached.libraries
+        }
         let api = try currentClient()
-        return try await api.libraries(category)
+        let libraries = try await api.libraries(category)
+        if let cached = libraryCache[category], cached.libraries == libraries {
+            libraryCache[category] = (cached.loadedAt, libraries)
+        } else {
+            libraryCache[category] = (Date(), libraries)
+        }
+        return libraries
     }
 
     func allLibraries() async throws -> [Library] {
         let api = try currentClient()
-        return try await api.allLibraries()
+        return try await withThrowingTaskGroup(of: (LibraryCategory, [Library]).self) { group in
+            for category in LibraryCategory.allCases {
+                group.addTask { (category, try await api.libraries(category)) }
+            }
+            var byCategory: [LibraryCategory: [Library]] = [:]
+            for try await (category, libraries) in group {
+                byCategory[category] = libraries
+                if let cached = libraryCache[category], cached.libraries == libraries {
+                    libraryCache[category] = (cached.loadedAt, libraries)
+                } else {
+                    libraryCache[category] = (Date(), libraries)
+                }
+            }
+            var result: [Library] = []
+            for category in LibraryCategory.allCases { result += byCategory[category] ?? [] }
+            return result
+        }
     }
 
     private func linksRootRecord() -> FinderItemRecord {
@@ -264,6 +307,12 @@ actor FileProviderBackend {
     }
 
     private func applyOfflineFlags(_ record: FinderItemRecord, pins: [PinRecord]) -> FinderItemRecord {
+        if pins.isEmpty {
+            var clean = record
+            clean.pinned = false
+            clean.offline = false
+            return clean
+        }
         var record = record
         let pinable = !record.readOnly && !record.docid.isEmpty && record.kind != .category
         record.pinned = pinable && OfflinePolicy.directPin(docid: record.docid, pins: pins)
@@ -278,7 +327,7 @@ actor FileProviderBackend {
 
     /// Refresh the cached children of a container (root, category, library or folder).
     func children(of container: String) async throws -> [FinderItemRecord] {
-        let pins = PinStore(paths: paths).load()
+        let pins = currentPins()
         let records = try await rawChildren(of: container).map { applyOfflineFlags($0, pins: pins) }
         await index.set(records)
         return records
@@ -371,7 +420,7 @@ actor FileProviderBackend {
 
     func record(for identifier: String) async throws -> FinderItemRecord? {
         guard let record = try await rawRecord(for: identifier) else { return nil }
-        return applyOfflineFlags(record, pins: PinStore(paths: paths).load())
+        return applyOfflineFlags(record, pins: currentPins())
     }
 
     private func rawRecord(for identifier: String) async throws -> FinderItemRecord? {
@@ -435,8 +484,13 @@ actor FileProviderBackend {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("bhpan-fetch-\(UUID().uuidString)-\(record.name)")
         let transfer = activity.begin(kind: .download, name: record.name, size: record.size, identifier: record.id)
+        let progressStore = activity
+        let progress: @Sendable (Int64, Int64) -> Void = { done, total in
+            progressStore.progress(transfer, done: done, total: total)
+        }
         do {
-            _ = try await api.downloadCancellable(docid: record.docid, to: tmp, isCancelled: cancellationCheck(for: transfer))
+            _ = try await api.downloadCancellable(docid: record.docid, to: tmp, isCancelled: cancellationCheck(for: transfer),
+                                                  progress: progress)
         } catch {
             if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer, path: tmp) }
             CancelRequestStore(paths: paths).clear(transfer)
@@ -488,12 +542,12 @@ actor FileProviderBackend {
 
     /// Returns (changedItems, deletedIds, nextAnchor) for change enumeration.
     func changes(of container: String) async throws -> (updated: [FinderItemRecord], deleted: [String], anchor: String) {
-        let previous = Dictionary(uniqueKeysWithValues: await index.children(of: container).map { ($0.id, $0) })
+        let previous = await index.children(of: container)
         let hadLinksRecord = await index.record(FinderIdentifiers.links) != nil
         let fresh = try await children(of: container)
-        let freshById = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0) })
-        let updated = fresh.filter { previous[$0.id] != $0 }
-        var deleted = previous.keys.filter { freshById[$0] == nil }
+        let diff = FinderChanges.diff(previous: previous, fresh: fresh)
+        let updated = diff.updated
+        var deleted = diff.deleted
         // The working set holds records whose parent is the root, so removals there are
         // not visible through index.children(of: workingSet): detect the links folder
         // disappearing via its cached record instead.
@@ -683,20 +737,22 @@ actor FileProviderBackend {
         guard let record = try? await record(for: identifier), !record.docid.isEmpty, !record.readOnly else { return nil }
         let pin = PinRecord(id: record.id, name: record.name, docid: record.docid, isDir: record.isDir)
         _ = try PinStore(paths: paths).add(pin)
+        invalidatePinsCache()
         return pin
     }
 
     func removePin(identifier: String) {
         _ = try? PinStore(paths: paths).remove(id: identifier)
+        invalidatePinsCache()
     }
 
     /// Recursive search via the server index. Search records are cached in the index so
     /// `item(for:)` / `fetchContents` can resolve the returned identifiers.
-    func searchRecords(for query: String, limit: Int) async throws -> [FinderItemRecord] {
+    func searchRecords(for query: String, limit: Int, start: Int = 0) async throws -> [FinderItemRecord] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         let api = try currentClient()
-        let results = try await api.search(trimmed, rows: max(1, min(limit, 200)))
+        let results = try await api.search(trimmed, rows: max(1, min(limit, 200)), start: max(0, start))
         var records: [FinderItemRecord] = []
         var seen = Set<String>()
         for result in results {
@@ -878,22 +934,44 @@ final class BHPanSearchEnumerator: NSObject, NSFileProviderSearchEnumerator {
         task = nil
     }
 
+    private static let pageTokenPrefix = "offset:"
+
+    static func pageToken(_ offset: Int) -> NSFileProviderPage {
+        NSFileProviderPage(Data((pageTokenPrefix + String(offset)).utf8))
+    }
+
+    static func pageOffset(_ page: NSFileProviderPage?) -> Int {
+        guard let page, let text = String(data: page.rawValue, encoding: .utf8),
+              text.hasPrefix(pageTokenPrefix), let value = Int(text.dropFirst(pageTokenPrefix.count)) else { return 0 }
+        return max(0, value)
+    }
+
     func enumerateSearchResults(for observer: NSFileProviderSearchEnumerationObserver,
                                 startingAt page: NSFileProviderPage?) {
         task?.cancel()
         task = Task { [weak self] in
             guard let self else { return }
             do {
-                let limit = max(self.desired, 25)
-                let records = try await self.backend.searchRecords(for: self.query, limit: limit)
+                let wanted = max(self.desired, 25)
+                let start = Self.pageOffset(page)
+                guard start < wanted else {
+                    observer.finishEnumerating(upTo: nil)
+                    return
+                }
+                let hint = observer.maximumNumberOfResultsPerPage
+                let pageSize = hint > 0 ? hint : wanted
+                let limit = min(pageSize, wanted - start)
+                let records = try await self.backend.searchRecords(for: self.query, limit: limit, start: start)
                 if Task.isCancelled { return }
-                let perPage = observer.maximumNumberOfResultsPerPage
-                let capped = perPage > 0 ? Array(records.prefix(perPage)) : records
-                let items = capped.map { BHPanSearchResultItem(record: $0) }
+                let items = records.map { BHPanSearchResultItem(record: $0) }
                 if !items.isEmpty {
                     observer.didEnumerate(items)
                 }
-                observer.finishEnumerating(upTo: nil)
+                if records.count == limit && start + limit < wanted {
+                    observer.finishEnumerating(upTo: Self.pageToken(start + limit))
+                } else {
+                    observer.finishEnumerating(upTo: nil)
+                }
             } catch {
                 if Task.isCancelled { return }
                 observer.finishEnumeratingWithError(fpMapError(error))

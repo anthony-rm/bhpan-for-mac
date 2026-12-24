@@ -170,15 +170,28 @@ public struct FinderItemRecord: Codable, Equatable, Sendable {
 
 /// Persistent metadata cache used by the Finder extension to answer `item(for:)`
 /// without a network round-trip. Every enumeration refreshes the matching subtree.
+/// Lookups are indexed (parent -> children, docid leaf -> id) and `save()` skips the
+/// encode + write when nothing changed, so large folders do not rescan or rewrite
+/// the whole cache on every operation.
 public actor MetadataIndex {
     private struct File: Codable {
         var version: Int = 2
         var items: [String: FinderItemRecord]
     }
 
+    private struct FileStamp: Equatable {
+        var modified: Double
+        var size: Int64
+        var inode: UInt64
+    }
+
     private var items: [String: FinderItemRecord] = [:]
+    private var childrenByParent: [String: Set<String>] = [:]
+    private var leafToId: [String: String] = [:]
     private let fileURL: URL
     private var loaded = false
+    private var dirty = false
+    private var stamp: FileStamp?
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -187,35 +200,101 @@ public actor MetadataIndex {
     private func ensureLoaded() {
         guard !loaded else { return }
         loaded = true
+        loadFromDisk()
+    }
+
+    private func loadFromDisk() {
+        items.removeAll(keepingCapacity: true)
+        childrenByParent.removeAll(keepingCapacity: true)
+        leafToId.removeAll(keepingCapacity: true)
+        dirty = false
+        stamp = Self.fileStamp(fileURL)
         guard let data = try? Data(contentsOf: fileURL),
               let file = try? JSONDecoder().decode(File.self, from: data) else { return }
         items = file.items
+        for record in items.values { index(record) }
+    }
+
+    private static func fileStamp(_ url: URL) -> FileStamp? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        let modified = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        return FileStamp(modified: modified, size: size, inode: inode)
+    }
+
+    private func index(_ record: FinderItemRecord) {
+        childrenByParent[record.parentId, default: []].insert(record.id)
+        let leaf = FinderIdentifiers.docidLeaf(record.docid)
+        if !leaf.isEmpty { leafToId[leaf] = record.id }
+    }
+
+    private func unindex(_ record: FinderItemRecord) {
+        if var siblings = childrenByParent[record.parentId] {
+            siblings.remove(record.id)
+            if siblings.isEmpty {
+                childrenByParent.removeValue(forKey: record.parentId)
+            } else {
+                childrenByParent[record.parentId] = siblings
+            }
+        }
+        let leaf = FinderIdentifiers.docidLeaf(record.docid)
+        if !leaf.isEmpty, leafToId[leaf] == record.id {
+            leafToId.removeValue(forKey: leaf)
+        }
+    }
+
+    private func put(_ record: FinderItemRecord) {
+        if let old = items[record.id] {
+            if old == record { return }
+            unindex(old)
+        }
+        items[record.id] = record
+        index(record)
+        dirty = true
+    }
+
+    /// Reloads when another process (the extension or the app) replaced the file.
+    public func reloadIfChanged() {
+        ensureLoaded()
+        guard !dirty, let current = Self.fileStamp(fileURL), current != stamp else { return }
+        loadFromDisk()
     }
 
     public func save() {
         ensureLoaded()
+        guard dirty else { return }
         let file = File(items: items)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(file) else { return }
-        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: fileURL, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: .atomic)
+            dirty = false
+            stamp = Self.fileStamp(fileURL)
+        } catch {
+            return
+        }
     }
 
     public func set(_ records: [FinderItemRecord]) {
         ensureLoaded()
-        for record in records { items[record.id] = record }
+        for record in records { put(record) }
     }
 
     public func setChildren(of parentId: String, records: [FinderItemRecord], prune: Bool = true) {
         ensureLoaded()
         let newIds = Set(records.map(\.id))
-        if prune {
-            for (id, record) in items where record.parentId == parentId && !newIds.contains(id) {
+        if prune, let existing = childrenByParent[parentId] {
+            for id in existing where !newIds.contains(id) {
+                guard let old = items[id] else { continue }
                 items.removeValue(forKey: id)
+                unindex(old)
+                dirty = true
             }
         }
-        for record in records { items[record.id] = record }
+        for record in records { put(record) }
     }
 
     public func record(_ id: String) -> FinderItemRecord? {
@@ -227,13 +306,14 @@ public actor MetadataIndex {
     /// identifier after a move (the docid path changes, the leaf does not).
     public func record(withDocidLeaf leaf: String) -> FinderItemRecord? {
         ensureLoaded()
-        guard !leaf.isEmpty else { return nil }
-        return items.values.first { FinderIdentifiers.docidLeaf($0.docid) == leaf }
+        guard !leaf.isEmpty, let id = leafToId[leaf] else { return nil }
+        return items[id]
     }
 
     public func children(of parentId: String) -> [FinderItemRecord] {
         ensureLoaded()
-        return items.values.filter { $0.parentId == parentId }
+        guard let ids = childrenByParent[parentId] else { return [] }
+        return ids.compactMap { items[$0] }
             .sorted { a, b in
                 if a.isDir != b.isDir { return a.isDir }
                 return a.name.localizedStandardCompare(b.name) == .orderedAscending
@@ -242,16 +322,26 @@ public actor MetadataIndex {
 
     public func remove(_ id: String) {
         ensureLoaded()
-        items.removeValue(forKey: id)
+        guard let old = items.removeValue(forKey: id) else { return }
+        unindex(old)
+        dirty = true
     }
 
     public func removeSubtree(_ id: String) {
         ensureLoaded()
         var stack = [id]
+        var doomed: [String] = []
         while let current = stack.popLast() {
-            items.removeValue(forKey: current)
-            stack += items.values.filter { $0.parentId == current }.map(\.id)
+            guard items[current] != nil else { continue }
+            doomed.append(current)
+            stack += childrenByParent[current] ?? []
         }
+        guard !doomed.isEmpty else { return }
+        for current in doomed {
+            guard let old = items.removeValue(forKey: current) else { continue }
+            unindex(old)
+        }
+        dirty = true
     }
 
     public func descendants(of id: String) -> [FinderItemRecord] {
@@ -259,9 +349,11 @@ public actor MetadataIndex {
         var out: [FinderItemRecord] = []
         var stack = [id]
         while let current = stack.popLast() {
-            let kids = items.values.filter { $0.parentId == current }
-            out += kids
-            stack += kids.map(\.id)
+            for childId in childrenByParent[current] ?? [] {
+                guard let record = items[childId] else { continue }
+                out.append(record)
+                stack.append(childId)
+            }
         }
         return out
     }

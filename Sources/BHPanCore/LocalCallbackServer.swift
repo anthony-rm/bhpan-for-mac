@@ -17,7 +17,7 @@ public final class LocalCallbackServer: @unchecked Sendable {
         var bound: Int32 = -1
         for _ in 0..<12 {
             let sock = socket(AF_INET, SOCK_STREAM, 0)
-            guard sock >= 0 else { throw OAuthError("无法创建本地监听") }
+            guard sock >= 0 else { throw OAuthError(L10n.t("无法创建本地监听", "Could not create the local callback listener")) }
             var yes: Int32 = 1
             setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
             var addr = sockaddr_in()
@@ -37,7 +37,7 @@ public final class LocalCallbackServer: @unchecked Sendable {
             close(sock)
             candidate += 1
         }
-        guard bound >= 0 else { throw OAuthError("本地回调端口不可用") }
+        guard bound >= 0 else { throw OAuthError(L10n.t("本地回调端口不可用", "Local callback port is unavailable")) }
         fd = bound
         port = UInt16(candidate)
     }
@@ -49,7 +49,7 @@ public final class LocalCallbackServer: @unchecked Sendable {
     public func wait(timeout: TimeInterval) throws -> Callback {
         var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         let ready = poll(&pfd, 1, Int32(timeout * 1000))
-        guard ready > 0 else { throw OAuthError("等待浏览器登录超时") }
+        guard ready > 0 else { throw OAuthError(L10n.t("等待浏览器登录超时", "Timed out waiting for browser sign-in")) }
         var client = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let clientFD = withUnsafeMutablePointer(to: &client) { pointer in
@@ -57,7 +57,7 @@ public final class LocalCallbackServer: @unchecked Sendable {
                 accept(fd, $0, &length)
             }
         }
-        guard clientFD >= 0 else { throw OAuthError("本地回调失败") }
+        guard clientFD >= 0 else { throw OAuthError(L10n.t("本地回调失败", "Local callback failed")) }
         defer { close(clientFD) }
         var buffer = [UInt8](repeating: 0, count: 8192)
         let count = read(clientFD, &buffer, buffer.count)

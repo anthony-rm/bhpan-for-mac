@@ -2,6 +2,34 @@
 
 Notable changes to bhpan-for-mac, newest first. Versions are SemVer; every release also has notes on GitHub Releases.
 
+## [0.11.0] - 2026-12-24
+
+### Performance
+
+- **Metadata cache:** `MetadataIndex` now keeps parent→children and docid-leaf indexes (O(1) lookups, O(n²) folder stabilization gone) and `save()` skips the whole-file JSON rewrite when nothing changed. The app reuses one shared index and reloads it when the extension replaces the file, instead of re-decoding `metadata.json` several times per tick.
+- Finder library categories are fetched in parallel and cached briefly (30 s libraries, 2 s pins) to cut daemon polling traffic.
+
+### Reliability
+
+- **Resumable downloads:** downloads stream into a partial file, resume with HTTP `Range` after a transient failure, and retry up to three attempts with backoff (resource timeout raised to 1 h for large files). Transfer progress is reported twice a second.
+- **Session expiry:** a notification fires 48 h before / at expiry once per token; the menu-bar icon and menu show the expired state with **重新登录… / Sign In Again…**.
+- **Finder sidebar:** Settings and onboarding detect when Finder's **Cloud Storage** sidebar section is off (`com.apple.finder showcloudservices`) and offer **在访达侧边栏中显示 / Show in Finder Sidebar**.
+- **Diagnostics:** Settings → Advanced → **导出诊断报告 / Export Diagnostics** writes a state summary plus the last 80 lines of `fp-debug.log` (no tokens) into `~/Library/Application Support/BHPan/diagnostics/` and reveals it.
+
+### Changed
+
+- Conflict copies from Finder uploads now use the same seconds-precision name as local mirror sync: `name (conflict 2026-12-24 14.05.11).ext` (one shared helper).
+- Core error text (session refresh, download/upload, share links, OAuth login, path lookup, mirror) is localized zh/en through the shared `L10n` moved into `BHPanCore`; the extension applies the configured language on start.
+- FileProvider change diffs use a deterministic `FinderChanges.diff` helper; FileProvider search paginates through all requested results.
+- Search window: clicking a hit reveals it in Finder when cached (web client fallback), a globe button always opens the web client, and **加载更多 / Load more** fetches server results past the first 50.
+- Menu bar: **上传文件或文件夹… / Upload Files or Folder…** accepts multiple files and folders (unique-named into the personal library).
+
+### Added
+
+- Transfer progress bars and percentages in Settings → Transfers for active downloads.
+- **冲突副本 / Conflict copies** card under Transfers listing detected conflict copies with Show (Finder reveal, web fallback).
+- `TransferRecord.bytesDone` and `ActivityStore.progress(_:done:total:)` for cross-process progress reporting.
+
 ## [0.10.0] - 2026-12-23
 
 ### Changed

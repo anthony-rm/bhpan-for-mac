@@ -68,11 +68,16 @@ public actor BHPanClient: RemoteAPI {
     }
 
     public func allLibraries() async throws -> [Library] {
-        var result: [Library] = []
-        for category in LibraryCategory.allCases {
-            result += try await libraries(category)
+        _ = try await validToken()
+        let api = self
+        return try await withThrowingTaskGroup(of: [Library].self) { group in
+            for category in LibraryCategory.allCases {
+                group.addTask { try await api.libraries(category) }
+            }
+            var result: [Library] = []
+            for try await libraries in group { result += libraries }
+            return result
         }
-        return result
     }
 
     public func quota() async throws -> QuotaInfo {
@@ -384,7 +389,7 @@ public actor BHPanClient: RemoteAPI {
         }
         let begin = try JSONDecoder().decode(Begin.self, from: beginData)
         guard begin.authrequest.count >= 2, let url = URL(string: begin.authrequest[1]) else {
-            throw APIError(status: 0, code: nil, message: "上传地址无效")
+            throw APIError(status: 0, code: nil, message: L10n.t("上传地址无效", "Invalid upload address"))
         }
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
@@ -399,7 +404,7 @@ public actor BHPanClient: RemoteAPI {
         }
         guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            throw APIError(status: status, code: nil, message: "上传内容失败: \(String(decoding: responseData.prefix(160), as: UTF8.self))")
+            throw APIError(status: status, code: nil, message: L10n.t("上传内容失败: \(String(decoding: responseData.prefix(160), as: UTF8.self))", "Upload failed: \(String(decoding: responseData.prefix(160), as: UTF8.self))"))
         }
         if let isCancelled, await isCancelled() { throw CancellationError() }
         _ = try await send("POST", "/file/osendupload", body: ["docid": begin.docid, "rev": begin.rev])
@@ -439,7 +444,7 @@ public actor BHPanClient: RemoteAPI {
             try Task.checkCancellation()
             if let isCancelled, await isCancelled() { throw CancellationError() }
             guard let entry = authrequests[String(index)], entry.count >= 2, let url = URL(string: entry[1]) else {
-                throw APIError(status: 0, code: nil, message: "分片上传地址无效")
+                throw APIError(status: 0, code: nil, message: L10n.t("分片上传地址无效", "Invalid part upload address"))
             }
             let chunk = try handle.read(upToCount: chunkSize) ?? Data()
             var request = URLRequest(url: url)
@@ -462,11 +467,11 @@ public actor BHPanClient: RemoteAPI {
                     }
                     guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
                         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                        throw APIError(status: status, code: nil, message: "上传分片失败 (HTTP \(status))")
+                        throw APIError(status: status, code: nil, message: L10n.t("上传分片失败 (HTTP \(status))", "Part upload failed (HTTP \(status))"))
                     }
                     etag = httpResponse.value(forHTTPHeaderField: "Etag") ?? ""
                     if etag?.isEmpty ?? true {
-                        throw APIError(status: 0, code: nil, message: "分片响应缺少 ETag")
+                        throw APIError(status: 0, code: nil, message: L10n.t("分片响应缺少 ETag", "Part response is missing the ETag"))
                     }
                     lastError = nil
                     break
@@ -484,20 +489,20 @@ public actor BHPanClient: RemoteAPI {
                                                  body: ["partinfo": partinfo, "docid": initResponse.docid,
                                                         "rev": initResponse.rev, "uploadid": initResponse.uploadid])
         guard let multipart = String(data: completeData, encoding: .utf8) else {
-            throw APIError(status: 0, code: nil, message: "上传完成响应无效")
+            throw APIError(status: 0, code: nil, message: L10n.t("上传完成响应无效", "Invalid upload completion response"))
         }
         let xmlStart = multipart.range(of: "<CompleteMultipartUpload>")
         let xmlEnd = multipart.range(of: "</CompleteMultipartUpload>")
         let jsonMatch = multipart.range(of: #"\{\s*"authrequest"\s*:\s*\[.*?\]\s*\}"#, options: .regularExpression)
         guard let xmlStart, let xmlEnd, let jsonMatch else {
-            throw APIError(status: 0, code: nil, message: "上传完成响应解析失败")
+            throw APIError(status: 0, code: nil, message: L10n.t("上传完成响应解析失败", "Could not parse the upload completion response"))
         }
         let xml = String(multipart[xmlStart.lowerBound..<xmlEnd.upperBound])
         guard let jsonData = String(multipart[jsonMatch]).data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
               let authrequest = object["authrequest"] as? [String], authrequest.count >= 2,
               let finalizeURL = URL(string: authrequest[1]) else {
-            throw APIError(status: 0, code: nil, message: "上传完成地址无效")
+            throw APIError(status: 0, code: nil, message: L10n.t("上传完成地址无效", "Invalid upload completion address"))
         }
         var finalize = URLRequest(url: finalizeURL)
         finalize.httpMethod = authrequest[0]
@@ -516,7 +521,7 @@ public actor BHPanClient: RemoteAPI {
         }
         guard let finalizeHTTP = finalizeResponse as? HTTPURLResponse, (200..<300).contains(finalizeHTTP.statusCode) else {
             let status = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
-            throw APIError(status: status, code: nil, message: "完成上传失败: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))")
+            throw APIError(status: status, code: nil, message: L10n.t("完成上传失败: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))", "Could not finish the upload: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))"))
         }
         if let isCancelled, await isCancelled() { throw CancellationError() }
         _ = try await send("POST", "/file/osendupload", body: ["docid": initResponse.docid, "rev": initResponse.rev])
@@ -527,7 +532,11 @@ public actor BHPanClient: RemoteAPI {
         try await downloadCancellable(docid: docid, to: destination, isCancelled: nil)
     }
 
-    public func downloadCancellable(docid: String, to destination: URL, isCancelled: (@Sendable () async -> Bool)?) async throws -> Int64 {
+    /// Downloads to `destination` through a partial file, resuming with HTTP Range after a
+    /// transient failure and retrying up to three attempts with backoff. `progress` is
+    /// called at most twice a second with (bytesDone, totalBytes).
+    public func downloadCancellable(docid: String, to destination: URL, isCancelled: (@Sendable () async -> Bool)?,
+                                    progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> Int64 {
         try Task.checkCancellation()
         if let isCancelled, await isCancelled() { throw CancellationError() }
         let data = try await send("POST", "/file/osdownload", body: ["docid": docid, "authtype": "QUERY_STRING"])
@@ -537,30 +546,74 @@ public actor BHPanClient: RemoteAPI {
         }
         let response = try JSONDecoder().decode(Response.self, from: data)
         guard response.authrequest.count >= 2, let url = URL(string: response.authrequest[1]) else {
-            throw APIError(status: 0, code: nil, message: "下载地址无效")
+            throw APIError(status: 0, code: nil, message: L10n.t("下载地址无效", "Invalid download address"))
         }
-        let http = self.http
-        let (temporary, urlResponse) = try await CancellableOperation.run(isCancelled: isCancelled) {
-            try await http.download(from: url)
-        }
-        guard let httpResponse = urlResponse as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
-            let status = (urlResponse as? HTTPURLResponse)?.statusCode ?? 0
-            throw APIError(status: status, code: nil, message: "下载失败 (HTTP \(status))")
-        }
-        if let isCancelled, await isCancelled() { throw CancellationError() }
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) {
-            try fm.removeItem(at: destination)
+        let partial = destination.appendingPathExtension("part")
+        defer { try? fm.removeItem(at: partial) }
+        let config = (http.configuration.copy() as? URLSessionConfiguration) ?? URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 3600
+        let expectedTotal = response.size ?? -1
+        var lastError: Error?
+        for attempt in 1...3 {
+            try Task.checkCancellation()
+            if let isCancelled, await isCancelled() { throw CancellationError() }
+            let existing = ((try? fm.attributesOfItem(atPath: partial.path))?[.size] as? NSNumber)?.int64Value ?? 0
+            do {
+                let total = try await CancellableOperation.run(isCancelled: isCancelled) {
+                    try await DownloadTaskRunner.run(url: url, partialURL: partial, existingBytes: existing,
+                                                     expectedTotal: expectedTotal, configuration: config, progress: progress)
+                }
+                if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+                do {
+                    try fm.moveItem(at: partial, to: destination)
+                } catch {
+                    try fm.copyItem(at: partial, to: destination)
+                    try? fm.removeItem(at: partial)
+                }
+                let attrs = try fm.attributesOfItem(atPath: destination.path)
+                return (attrs[.size] as? NSNumber)?.int64Value ?? total
+            } catch let error as DownloadTaskError {
+                switch error {
+                case .badResponse:
+                    lastError = APIError(status: 0, code: nil, message: L10n.t("无效响应", "Invalid response"))
+                case .httpStatus(let status) where status == 416:
+                    try? fm.removeItem(at: partial)
+                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))")
+                    lastError = APIError(status: status, code: nil, message: message)
+                case .httpStatus(let status) where status >= 500 || status == 408 || status == 429:
+                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))")
+                    lastError = APIError(status: status, code: nil, message: message)
+                case .httpStatus(let status):
+                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))")
+                    throw APIError(status: status, code: nil, message: message)
+                }
+            } catch let error as URLError where BHPanClient.isTransient(error) {
+                lastError = error
+            } catch {
+                throw error
+            }
+            if attempt < 3 {
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
+                } catch {
+                    throw CancellationError()
+                }
+            }
         }
-        do {
-            try fm.moveItem(at: temporary, to: destination)
-        } catch {
-            try fm.copyItem(at: temporary, to: destination)
-            try? fm.removeItem(at: temporary)
+        throw lastError ?? APIError(status: 0, code: nil, message: L10n.t("下载失败", "Download failed"))
+    }
+
+    static func isTransient(_ error: URLError) -> Bool {
+        switch error.code {
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost, .dnsLookupFailed,
+             .cannotFindHost, .notConnectedToInternet, .secureConnectionFailed, .badServerResponse:
+            return true
+        default:
+            return false
         }
-        let attrs = try fm.attributesOfItem(atPath: destination.path)
-        return (attrs[.size] as? NSNumber)?.int64Value ?? response.size ?? 0
     }
 
     // MARK: - Transport
@@ -580,7 +633,9 @@ public actor BHPanClient: RemoteAPI {
                 session = fresh
             }
         } catch {
-            throw APIError(status: 401, code: nil, message: "登录已过期，请重新登录（\(error.localizedDescription)）")
+            throw APIError(status: 401, code: nil,
+                           message: L10n.t("登录已过期，请重新登录（\(error.localizedDescription)）",
+                                            "Session expired — sign in again (\(error.localizedDescription))"))
         }
     }
 
@@ -601,7 +656,7 @@ public actor BHPanClient: RemoteAPI {
                              acceptsJSON: Bool = true, retried: Bool = false) async throws -> Data {
         let token = try await validToken()
         guard let url = URL(string: apiBase + path) else {
-            throw APIError(status: 0, code: nil, message: "无效 URL")
+            throw APIError(status: 0, code: nil, message: L10n.t("无效 URL", "Invalid URL"))
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -612,7 +667,7 @@ public actor BHPanClient: RemoteAPI {
         }
         let (data, response) = try await http.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
-            throw APIError(status: 0, code: nil, message: "无效响应")
+            throw APIError(status: 0, code: nil, message: L10n.t("无效响应", "Invalid response"))
         }
         if httpResponse.statusCode == 401 && !retried {
             try await refresh()

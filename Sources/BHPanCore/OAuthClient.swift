@@ -60,14 +60,14 @@ public final class OAuthClient: @unchecked Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw OAuthError("OAuth 客户端注册失败: \(Self.shortBody(data))")
+            throw OAuthError(L10n.t("OAuth 客户端注册失败: \(Self.shortBody(data))", "OAuth client registration failed: \(Self.shortBody(data))"))
         }
         struct Raw: Decodable {
             let client_id: String
             let client_secret: String
         }
         guard let raw = try? JSONDecoder().decode(Raw.self, from: data) else {
-            throw OAuthError("OAuth 客户端注册响应无法解析")
+            throw OAuthError(L10n.t("OAuth 客户端注册响应无法解析", "Could not parse the OAuth client registration response"))
         }
         return RegisteredClient(clientId: raw.client_id, clientSecret: raw.client_secret)
     }
@@ -100,7 +100,7 @@ public final class OAuthClient: @unchecked Sendable {
     public func loginPage(authURL: URL) async throws -> (html: String, pageURL: URL) {
         let (data, response) = try await session.data(from: authURL)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw OAuthError("登录页请求失败")
+            throw OAuthError(L10n.t("登录页请求失败", "Could not load the sign-in page"))
         }
         return (String(decoding: data, as: UTF8.self), http.url ?? authURL)
     }
@@ -121,7 +121,7 @@ public final class OAuthClient: @unchecked Sendable {
                 if key.count > 360 { break }
             }
         }
-        guard let best else { throw OAuthError("未能从登录页获取加密公钥") }
+        guard let best else { throw OAuthError(L10n.t("未能从登录页获取加密公钥", "Could not obtain the encryption key from the sign-in page")) }
         return best
     }
 
@@ -132,7 +132,7 @@ public final class OAuthClient: @unchecked Sendable {
         let authURL = authorizedURL(clientId: clientId, redirectURI: redirectURI, state: state)
         let (html, pageURL) = try await loginPage(authURL: authURL)
         guard let fields = AuthCrypto.extractLoginFields(html: html) else {
-            throw OAuthError("登录页缺少 challenge/csrftoken")
+            throw OAuthError(L10n.t("登录页缺少 challenge/csrftoken", "Sign-in page is missing challenge/csrftoken"))
         }
         let keyPEM: String
         if let cachedKeyPEM, !cachedKeyPEM.isEmpty {
@@ -156,7 +156,7 @@ public final class OAuthClient: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: signinBody)
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw OAuthError("登录失败") }
+        guard let http = response as? HTTPURLResponse else { throw OAuthError(L10n.t("登录失败", "Sign-in failed")) }
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         if let redirect = object?["redirect"] as? String, let url = URL(string: redirect) {
             let code = try await walkToCode(from: url, expectedState: state)
@@ -165,7 +165,7 @@ public final class OAuthClient: @unchecked Sendable {
                                 redirectURI: redirectURI, payload: tokens, keyPEM: keyPEM)
         }
         let message = (object?["message"] as? String) ?? (object?["msg"] as? String) ?? Self.shortBody(data)
-        throw OAuthError("登录失败: \(message)")
+        throw OAuthError(L10n.t("登录失败: \(message)", "Sign-in failed: \(message)"))
     }
 
     public func exchangeCode(code: String, redirectURI: String, clientId: String, clientSecret: String) async throws -> OAuthTokenPayload {
@@ -206,14 +206,14 @@ public final class OAuthClient: @unchecked Sendable {
         request.httpBody = Data(Self.formEncode(form).utf8)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw OAuthError("获取登录令牌失败: \(Self.shortBody(data))")
+            throw OAuthError(L10n.t("获取登录令牌失败: \(Self.shortBody(data))", "Could not obtain the sign-in token: \(Self.shortBody(data))"))
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         do {
             return try decoder.decode(OAuthTokenPayload.self, from: data)
         } catch {
-            throw OAuthError("登录令牌响应无法解析")
+            throw OAuthError(L10n.t("登录令牌响应无法解析", "Could not parse the token response"))
         }
     }
 
@@ -222,7 +222,7 @@ public final class OAuthClient: @unchecked Sendable {
         for _ in 0..<12 {
             let stopper = RedirectStopper()
             let (data, response) = try await session.data(for: URLRequest(url: current), delegate: stopper)
-            guard let http = response as? HTTPURLResponse else { throw OAuthError("无效响应") }
+            guard let http = response as? HTTPURLResponse else { throw OAuthError(L10n.t("无效响应", "Invalid response")) }
             let location = stopper.location ?? http.value(forHTTPHeaderField: "Location")
             if let location, let next = URL(string: location, relativeTo: current)?.absoluteURL {
                 if let code = Self.extractCode(from: next, expectedState: expectedState) {
@@ -236,9 +236,9 @@ public final class OAuthClient: @unchecked Sendable {
                     return code
                 }
             }
-            throw OAuthError("登录未返回授权码 (HTTP \(http.statusCode))")
+            throw OAuthError(L10n.t("登录未返回授权码 (HTTP \(http.statusCode))", "Sign-in did not return an authorization code (HTTP \(http.statusCode))"))
         }
-        throw OAuthError("登录重定向次数过多")
+        throw OAuthError(L10n.t("登录重定向次数过多", "Too many sign-in redirects"))
     }
 
     static func extractCode(from url: URL, expectedState: String?) -> String? {
@@ -283,7 +283,7 @@ public final class OAuthClient: @unchecked Sendable {
 
     static func shortBody(_ data: Data) -> String {
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? "空响应" : String(text.prefix(200))
+        return text.isEmpty ? L10n.t("空响应", "Empty response") : String(text.prefix(200))
     }
 }
 

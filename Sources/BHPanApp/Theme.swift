@@ -1,4 +1,5 @@
 import AppKit
+import BHPanCore
 import SwiftUI
 
 enum AppTheme {

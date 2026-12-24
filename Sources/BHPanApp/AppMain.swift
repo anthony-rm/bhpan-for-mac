@@ -47,8 +47,12 @@ enum BHPanAppMain {
             model.pins = [PinRecord(id: "p", name: "离线课程", docid: "gns://probe/course", isDir: true)]
             model.offlineFiles = 24
             model.offlineBytes = 300_000_000
+            model.sidebarCloudStorageVisible = false
+            model.conflictCopies = [FinderItemRecord(id: "gns:C", parentId: "gns:L", docid: "gns://LIB/C",
+                                                     name: "notes (conflict 2026-12-23 14.05.11).docx", isDir: false,
+                                                     size: 2_000, rev: "r", modified: Date().timeIntervalSince1970, kind: .file)]
             model.activity = ActivityState(
-                active: [TransferRecord(kind: .download, name: "lecture.mp4", size: 120_000_000)],
+                active: [TransferRecord(kind: .download, name: "lecture.mp4", size: 120_000_000, bytesDone: 54_000_000)],
                 recent: [
                     TransferRecord(kind: .upload, name: "notes.pdf", size: 2_000_000,
                                    endedAt: Date().timeIntervalSince1970, ok: true),
@@ -70,6 +74,7 @@ enum BHPanAppMain {
             model.searchQuery = "lecture"
             model.searchResults = [SearchResult(docid: "s1", name: "lecture-01.mp4", isDir: false,
                                                 size: 120_000_000, modified: Date(), parentPath: "gns://lib/Course")]
+            model.searchHasMore = true
             probe("search-results", SearchView(model: model), CGSize(width: 620, height: 480))
             model.searchResults = []
             probe("search-empty", SearchView(model: model), CGSize(width: 620, height: 480))

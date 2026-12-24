@@ -309,6 +309,23 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if model.domainEnabled && model.sidebarCloudStorageVisible == false {
+                HStack(spacing: 8) {
+                    Image(systemName: "sidebar.left")
+                        .foregroundStyle(AppTheme.warn)
+                    Text(L10n.t("访达侧边栏的「云存储」分组未开启，位置不会出现在侧边栏。",
+                                "Finder’s “Cloud Storage” sidebar section is off, so this location stays hidden from the sidebar."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(L10n.t("在访达侧边栏中显示", "Show in Finder Sidebar")) {
+                        model.enableFinderSidebarDisplay()
+                    }
+                    .nativeButton()
+                    .controlSize(.small)
+                }
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -413,7 +430,46 @@ struct SettingsView: View {
                     .nativeGlassCard(cornerRadius: 18)
                 }
             }
+            if !model.conflictCopies.isEmpty {
+                conflictCopiesCard
+            }
         }
+    }
+
+    private var conflictCopiesCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(L10n.t("冲突副本", "Conflict copies"))
+                    .font(.headline)
+                CountBadge(text: "\(model.conflictCopies.count)")
+                Spacer()
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(model.conflictCopies.prefix(8).enumerated()), id: \.element.id) { index, record in
+                    HStack(spacing: 9) {
+                        Image(systemName: "doc.on.doc")
+                            .foregroundStyle(AppTheme.warn)
+                            .frame(width: 24)
+                        Text(record.name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Button(L10n.t("显示", "Show")) {
+                            model.revealConflictCopy(record)
+                        }
+                        .nativeButton()
+                        .controlSize(.small)
+                    }
+                    .padding(.vertical, 8)
+                    if index < min(model.conflictCopies.count, 8) - 1 {
+                        Divider().padding(.leading, 33)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nativeGlassCard(cornerRadius: 18)
     }
 
     private func activeTransferRow(_ record: TransferRecord) -> some View {
@@ -426,7 +482,14 @@ struct SettingsView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
-            if record.size > 0 {
+            if let done = record.bytesDone, record.size > 0 {
+                ProgressView(value: min(Double(done), Double(record.size)), total: Double(record.size))
+                    .frame(width: 76)
+                Text(Fmt.percent(min(1, Double(done) / Double(record.size))))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } else if record.size > 0 {
                 Text(Fmt.bytes(record.size))
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -684,6 +747,18 @@ struct SettingsView: View {
             if let session = model.session {
                 InfoRow(title: L10n.t("登录令牌有效至", "Session valid until"),
                         value: Fmt.dateTime(session.expiresAt))
+            }
+            HStack(spacing: 8) {
+                Button(L10n.t("导出诊断报告", "Export Diagnostics")) {
+                    model.exportDiagnostics()
+                }
+                .nativeButton()
+                .controlSize(.small)
+                if let message = model.diagnosticsMessage {
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(16)

@@ -169,6 +169,25 @@ struct OnboardingView: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .nativeGlassCard(cornerRadius: 16)
+                if model.sidebarCloudStorageVisible == false {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sidebar.left")
+                            .foregroundStyle(AppTheme.warn)
+                        Text(L10n.t("访达侧边栏的「云存储」分组未开启，位置不会出现在侧边栏。",
+                                    "Finder’s “Cloud Storage” sidebar section is off, so the location stays hidden from the sidebar."))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(L10n.t("开启", "Turn On")) {
+                            model.enableFinderSidebarDisplay()
+                        }
+                        .nativeButton()
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nativeGlassCard(cornerRadius: 16)
+                }
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")

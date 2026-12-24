@@ -66,6 +66,11 @@ final class AppModel: ObservableObject {
     @Published var settingsSection: SettingsSection = .overview
     @Published var cacheClearMessage: String?
     @Published var cancellingTransferIDs: Set<String> = []
+    @Published var sessionExpired = false
+    @Published var sidebarCloudStorageVisible: Bool?
+    @Published var conflictCopies: [FinderItemRecord] = []
+    @Published var diagnosticsMessage: String?
+    @Published var searchHasMore = false
 
     let paths: BHPanPaths
     private let sessionStore: SessionStore
@@ -77,6 +82,7 @@ final class AppModel: ObservableObject {
     private let favoriteStore: FavoriteStore
     private let pinStore: PinStore
     private let actionQueueStore: ActionQueueStore
+    private let metadataIndex: MetadataIndex
     private let shareLinkClient = ShareLinkClient()
     private var notifiedTransfers: Set<String> = []
     private var stateFile: SyncStateFile
@@ -86,6 +92,8 @@ final class AppModel: ObservableObject {
     private var enabledProbeRunning = false
     private var probedEnabled: Bool?
     private var client: BHPanClient?
+    private var expiryNotifiedFor: Int?
+    private static let searchPageSize = 50
 
     var onStatusChange: (() -> Void)?
     var onNeedsLogin: (() -> Void)?
@@ -113,6 +121,7 @@ final class AppModel: ObservableObject {
         self.favoriteStore = FavoriteStore(paths: paths)
         self.pinStore = PinStore(paths: paths)
         self.actionQueueStore = ActionQueueStore(paths: paths)
+        self.metadataIndex = MetadataIndex(fileURL: paths.metadataFile)
         self.config = config
         self.localRootText = config.localRoot
         self.session = session
@@ -124,6 +133,8 @@ final class AppModel: ObservableObject {
         self.notifiedTransfers = Set(ActivityStore(paths: paths).snapshot().recent.map(\.id))
         L10n.apply(config.language)
         self.domainEnabled = FinderLocation.isEnabled()
+        self.sidebarCloudStorageVisible = FinderLocation.cloudStorageSidebarEnabled()
+        self.sessionExpired = session.map { $0.expiresAt <= Date() } ?? false
         self.statusText = session == nil ? L10n.t("未登录", "Signed out") : L10n.t("准备就绪", "Ready")
     }
 
@@ -181,6 +192,37 @@ final class AppModel: ObservableObject {
         if tick % 15 == 0 { await refreshQuota() }
         if tick % 30 == 5 { await refreshCacheStats() }
         if tick % 30 == 10 { refreshDiskSpace() }
+        if tick % 5 == 0 {
+            let visible = FinderLocation.cloudStorageSidebarEnabled()
+            if visible != sidebarCloudStorageVisible { sidebarCloudStorageVisible = visible }
+        }
+        let nowExpired = session.map { $0.expiresAt <= Date() } ?? false
+        if nowExpired != sessionExpired {
+            sessionExpired = nowExpired
+            updateStatus(statusLine())
+            onStatusChange?()
+        }
+        checkSessionExpiry()
+    }
+
+    private func checkSessionExpiry() {
+        guard let session else {
+            expiryNotifiedFor = nil
+            return
+        }
+        let remaining = session.expiresAt.timeIntervalSinceNow
+        guard remaining < 48 * 3600 else { return }
+        let stamp = Int(session.expiresAt.timeIntervalSince1970)
+        guard expiryNotifiedFor != stamp else { return }
+        expiryNotifiedFor = stamp
+        let title = remaining <= 0
+            ? L10n.t("登录已过期", "Session expired")
+            : L10n.t("登录即将过期", "Session expiring soon")
+        let body = remaining <= 0
+            ? L10n.t("打开 bhpan 重新登录以继续使用 Finder 位置。", "Open bhpan and sign in again to keep the Finder location working.")
+            : L10n.t("将在 \(Fmt.dateTime(session.expiresAt)) 过期，届时请重新登录。",
+                     "Expires \(Fmt.dateTime(session.expiresAt)) — sign in again before then.")
+        Self.postLocalNotification(id: "bhpan-session-expiry-\(stamp)", title: title, body: body)
     }
 
     func refreshExtensionState() {
@@ -227,15 +269,19 @@ final class AppModel: ObservableObject {
     }
 
     private static func postTransferNotification(_ record: TransferRecord) {
+        let ok = record.ok == true
+        let noun = record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+        let title = ok ? L10n.t("\(noun)完成", "\(noun) complete") : L10n.t("\(noun)失败", "\(noun) failed")
+        postLocalNotification(id: record.id, title: title, body: record.name)
+    }
+
+    private static func postLocalNotification(id: String, title: String, body: String) {
         let center = UNUserNotificationCenter.current()
         let deliver: @Sendable () -> Void = {
             let content = UNMutableNotificationContent()
-            let ok = record.ok == true
-            let noun = record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
-            content.title = ok ? L10n.t("\(noun)完成", "\(noun) complete") : L10n.t("\(noun)失败", "\(noun) failed")
-            content.body = record.name
-            let request = UNNotificationRequest(identifier: record.id, content: content, trigger: nil)
-            center.add(request)
+            content.title = title
+            content.body = body
+            center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }
         center.getNotificationSettings { settings in
             switch settings.authorizationStatus {
@@ -269,33 +315,39 @@ final class AppModel: ObservableObject {
         cacheScanRunning = true
         defer { cacheScanRunning = false }
         let root = await FinderLocation.rootURL()
-        let index = MetadataIndex(fileURL: paths.metadataFile)
-        let stats = await CacheAnalyzer.analyze(index: index, locationRoot: root, metadataFile: paths.metadataFile)
+        await metadataIndex.reloadIfChanged()
+        let stats = await CacheAnalyzer.analyze(index: metadataIndex, locationRoot: root, metadataFile: paths.metadataFile)
         cacheStats = stats
         await refreshOfflineStats()
     }
 
     func refreshOfflineStats() async {
         let pinsNow = pinStore.load()
-        let index = MetadataIndex(fileURL: paths.metadataFile)
-        let records = await index.allRecords()
+        await metadataIndex.reloadIfChanged()
+        let records = await metadataIndex.allRecords()
         var files = 0
         var bytes: Int64 = 0
-        for record in records where record.kind == .file && !record.readOnly
-            && OfflinePolicy.covers(docid: record.docid, pins: pinsNow) {
-            files += 1
-            bytes += max(record.size, 0)
+        var conflicts: [FinderItemRecord] = []
+        for record in records where record.kind == .file && !record.readOnly {
+            if OfflinePolicy.covers(docid: record.docid, pins: pinsNow) {
+                files += 1
+                bytes += max(record.size, 0)
+            }
+            if record.name.contains("(conflict ") {
+                conflicts.append(record)
+            }
         }
         offlineFiles = files
         offlineBytes = bytes
+        conflictCopies = conflicts.sorted { $0.modified > $1.modified }
     }
 
     private func pinnedContainerIds() async -> [String] {
-        let index = MetadataIndex(fileURL: paths.metadataFile)
+        await metadataIndex.reloadIfChanged()
         var ids: [String] = []
         for pin in pinStore.load() {
             ids.append(pin.id)
-            if let record = await index.record(pin.id), !record.parentId.isEmpty {
+            if let record = await metadataIndex.record(pin.id), !record.parentId.isEmpty {
                 ids.append(record.parentId)
             }
         }
@@ -450,8 +502,15 @@ final class AppModel: ObservableObject {
 
     private func statusLine() -> String {
         if session == nil { return L10n.t("未登录", "Signed out") }
+        if sessionExpired { return L10n.t("登录已过期", "Session expired") }
         if !domainEnabled { return L10n.t("在系统设置中启用", "Enable in System Settings") }
         return L10n.t("Finder 中可用", "Available in Finder")
+    }
+
+    func enableFinderSidebarDisplay() {
+        FinderLocation.enableCloudStorageSidebar()
+        sidebarCloudStorageVisible = FinderLocation.cloudStorageSidebarEnabled()
+        signalFinderRefresh()
     }
 
     func openFinderLocation() {
@@ -791,8 +850,8 @@ final class AppModel: ObservableObject {
     func removePin(_ pin: PinRecord) {
         pins = (try? pinStore.remove(id: pin.id)) ?? pins.filter { $0.id != pin.id }
         Task {
-            let index = MetadataIndex(fileURL: paths.metadataFile)
-            if let record = await index.record(pin.id), !record.parentId.isEmpty {
+            await metadataIndex.reloadIfChanged()
+            if let record = await metadataIndex.record(pin.id), !record.parentId.isEmpty {
                 FinderLocation.signalChange(extra: [record.parentId, pin.id])
             } else {
                 FinderLocation.signalChange(extra: [pin.id])
@@ -818,14 +877,14 @@ final class AppModel: ObservableObject {
             return
         }
         cacheClearMessage = nil
-        let index = MetadataIndex(fileURL: paths.metadataFile)
+        await metadataIndex.reloadIfChanged()
         let currentPins = pinStore.load()
         func isPinned(_ record: FinderItemRecord) -> Bool {
             currentPins.contains { pin in
                 pin.docid == record.docid || (pin.isDir && record.docid.hasPrefix(pin.docid + "/"))
             }
         }
-        let records = await index.allRecords()
+        let records = await metadataIndex.allRecords()
         var evicted = 0
         for record in records where record.kind == .file && !record.readOnly && !isPinned(record) {
             let removed: Bool = await withCheckedContinuation { continuation in
@@ -842,7 +901,7 @@ final class AppModel: ObservableObject {
     func runSearch() async {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, let session, !searchBusy else {
-            if query.isEmpty { searchResults = []; searchMessage = nil; searchMessageIsError = false }
+            if query.isEmpty { searchResults = []; searchMessage = nil; searchMessageIsError = false; searchHasMore = false }
             return
         }
         searchBusy = true
@@ -852,19 +911,90 @@ final class AppModel: ObservableObject {
         let api = client ?? BHPanClient(session: session, store: sessionStore)
         client = api
         do {
-            searchResults = try await api.search(query, rows: 50)
-            if searchResults.isEmpty { searchMessage = L10n.t("没有结果", "No results") }
+            let results = try await api.search(query, rows: Self.searchPageSize, start: 0)
+            searchResults = results
+            searchHasMore = results.count >= Self.searchPageSize
+            if results.isEmpty { searchMessage = L10n.t("没有结果", "No results") }
         } catch {
             searchResults = []
+            searchHasMore = false
             searchMessage = error.localizedDescription
             searchMessageIsError = true
         }
+    }
+
+    func loadMoreSearchResults() async {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, !searchBusy, searchHasMore, let session else { return }
+        searchBusy = true
+        searchMessage = nil
+        searchMessageIsError = false
+        defer { searchBusy = false }
+        let api = client ?? BHPanClient(session: session, store: sessionStore)
+        client = api
+        do {
+            let more = try await api.search(query, rows: Self.searchPageSize, start: searchResults.count)
+            searchResults += more
+            searchHasMore = more.count >= Self.searchPageSize
+        } catch {
+            searchMessage = error.localizedDescription
+            searchMessageIsError = true
+        }
+    }
+
+    func clearSearch() {
+        searchQuery = ""
+        searchResults = []
+        searchMessage = nil
+        searchMessageIsError = false
+        searchHasMore = false
     }
 
     func openSearchResult(_ result: SearchResult) {
         let server = session?.server ?? AuthFlow.defaultServer
         if let url = WebURL.item(docid: result.docid, isDir: result.isDir, server: server) {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Reveals a search hit in the Finder location when it is already cached; otherwise
+    /// falls back to the web client.
+    func revealSearchResult(_ result: SearchResult) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.metadataIndex.reloadIfChanged()
+            if let local = await self.localURL(forDocid: result.docid) {
+                NSWorkspace.shared.activateFileViewerSelecting([local])
+            } else {
+                self.openSearchResult(result)
+            }
+        }
+    }
+
+    private func localURL(forDocid docid: String) async -> URL? {
+        guard let root = await FinderLocation.rootURL() else { return nil }
+        let leaf = FinderIdentifiers.docidLeaf(docid)
+        guard !leaf.isEmpty, var cursor = await metadataIndex.record(withDocidLeaf: leaf) else { return nil }
+        var parts: [String] = []
+        var seen = Set<String>()
+        while seen.insert(cursor.id).inserted {
+            parts.insert(cursor.name, at: 0)
+            if cursor.parentId == FinderIdentifiers.root || cursor.parentId.isEmpty { break }
+            guard let parent = await metadataIndex.record(cursor.parentId) else { break }
+            cursor = parent
+        }
+        guard !parts.isEmpty else { return nil }
+        return parts.reduce(root) { $0.appendingPathComponent($1) }
+    }
+
+    func chooseAndUpload() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            uploadPaths(panel.urls)
         }
     }
 
@@ -875,11 +1005,11 @@ final class AppModel: ObservableObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
-            uploadFolder(url)
+            uploadPaths([url])
         }
     }
 
-    private func uploadFolder(_ url: URL) {
+    private func uploadPaths(_ urls: [URL]) {
         guard let session else { return }
         updateStatus(L10n.t("上传中…", "Uploading…"))
         Task {
@@ -888,13 +1018,91 @@ final class AppModel: ObservableObject {
                 client = api
                 let libraries = try await api.allLibraries()
                 guard let personal = libraries.first(where: { $0.category == .personal }) ?? libraries.first else { return }
-                _ = try await api.uploadDirectory(at: url, parentDocid: personal.id)
+                for url in urls {
+                    let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                    if isDir {
+                        _ = try await api.uploadDirectory(at: url, parentDocid: personal.id)
+                    } else {
+                        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+                        let name = try await ShareLinkImporter.uniqueName(base: url.lastPathComponent, in: personal.id, api: api)
+                        _ = try await api.upload(parent: personal.id, name: name, existingDocId: nil, fileURL: url, length: size)
+                        FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
+                    }
+                }
                 FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
                 updateStatus(statusLine())
             } catch {
                 lastError = error.localizedDescription
                 updateStatus(error.localizedDescription)
             }
+        }
+    }
+
+    // MARK: - Diagnostics & conflict copies
+
+    func revealConflictCopy(_ record: FinderItemRecord) {
+        Task {
+            if let url = await FinderLocation.visibleURL(for: record.id) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } else if let url = WebURL.item(docid: record.docid, isDir: false,
+                                            server: session?.server ?? AuthFlow.defaultServer) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    func exportDiagnostics() {
+        Task { await writeDiagnostics() }
+    }
+
+    private func writeDiagnostics() async {
+        await metadataIndex.reloadIfChanged()
+        let iso = ISO8601DateFormatter()
+        var lines: [String] = []
+        lines.append("bhpan-for-mac diagnostics")
+        lines.append("version: \(appVersion)")
+        lines.append("generated: \(iso.string(from: Date()))")
+        lines.append("language: \(L10n.resolved) (\(config.language))")
+        lines.append("domainEnabled: \(domainEnabled) plistEnabled: \(FinderLocation.isEnabled())")
+        lines.append("finderSidebarCloudStorage: \(sidebarCloudStorageVisible.map(String.init) ?? "unknown")")
+        if let session {
+            lines.append("session: server=\(session.server) account=\(session.account) expiresAt=\(iso.string(from: session.expiresAt)) expired=\(sessionExpired)")
+        } else {
+            lines.append("session: none")
+        }
+        lines.append("config: mirrorEnabled=\(config.mirrorEnabled) syncInterval=\(config.syncIntervalSeconds)")
+        if let quota { lines.append("quota: used=\(quota.used) allocated=\(quota.allocated)") }
+        if let stats = cacheStats {
+            lines.append("cache: records=\(stats.records) files=\(stats.files) downloadedFiles=\(stats.downloadedFiles) downloadedBytes=\(stats.downloadedBytes) metadataBytes=\(stats.metadataBytes)")
+        }
+        lines.append("pins: \(pins.count) offlineFiles=\(offlineFiles) offlineBytes=\(offlineBytes)")
+        lines.append("favorites: \(favorites.count) shareLinks=\(shareLinks.count) ownedLinks=\(ownedLinks.count)")
+        let recordCount = await metadataIndex.allRecords().count
+        lines.append("metadataRecords: \(recordCount) conflictCopies: \(conflictCopies.count)")
+        lines.append("transfers: active=\(activity.active.count) recent=\(activity.recent.count)")
+        for record in activity.recent.prefix(10) {
+            lines.append("  recent: kind=\(record.kind.rawValue) name=\(record.name) size=\(record.size) ok=\(record.ok.map(String.init) ?? "nil") cancelled=\(record.cancelled.map(String.init) ?? "false")")
+        }
+        lines.append("--- fp-debug.log tail ---")
+        let logURL = paths.root.appendingPathComponent("fp-debug.log")
+        if let data = try? Data(contentsOf: logURL), let text = String(data: data, encoding: .utf8) {
+            let tail = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(80)
+            lines.append(contentsOf: tail.map(String.init))
+        } else {
+            lines.append("(no log)")
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let dir = paths.root.appendingPathComponent("diagnostics", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("diagnostics-\(formatter.string(from: Date())).txt")
+        do {
+            try lines.joined(separator: "\n").appending("\n").write(to: url, atomically: true, encoding: .utf8)
+            diagnosticsMessage = L10n.t("已保存", "Saved")
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            diagnosticsMessage = L10n.t("导出失败: \(error.localizedDescription)", "Export failed: \(error.localizedDescription)")
         }
     }
 

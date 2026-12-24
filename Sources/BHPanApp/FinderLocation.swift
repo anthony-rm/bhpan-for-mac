@@ -140,6 +140,28 @@ enum FinderLocation {
         error.domain == NSFileProviderErrorDomain && error.code == NSFileProviderError.Code.domainDisabled.rawValue
     }
 
+    /// Finder hides every FileProvider location under Locations when its own
+    /// "Cloud Storage" sidebar switch is off (`com.apple.finder showcloudservices`).
+    static func cloudStorageSidebarEnabled() -> Bool? {
+        guard let prefs = UserDefaults(suiteName: "com.apple.finder") else { return nil }
+        return prefs.object(forKey: "showcloudservices") as? Bool
+    }
+
+    static func enableCloudStorageSidebar() {
+        run("/usr/bin/defaults", ["write", "com.apple.finder", "showcloudservices", "-bool", "true"])
+        run("/usr/bin/killall", ["Finder"])
+    }
+
+    private static func run(_ path: String, _ args: [String]) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = args
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        process.waitUntilExit()
+    }
+
     /// Opens System Settings → General → Login Items & Extensions (File Providers live there).
     static func openExtensionsSettings() {
         for candidate in [

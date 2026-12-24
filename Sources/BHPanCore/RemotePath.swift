@@ -20,11 +20,12 @@ public enum RemotePathError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .empty: return "路径为空"
-        case .libraryNotFound(let name): return "未找到文档库: \(name)"
+        case .empty: return L10n.t("路径为空", "Empty path")
+        case .libraryNotFound(let name): return L10n.t("未找到文档库: \(name)", "Library not found: \(name)")
         case .ambiguousLibrary(let name, let categories):
-            return "文档库 \(name) 出现在多个分类中: \(categories.map(\.folderName).joined(separator: ", "))，请带分类名"
-        case .notFound(let path): return "未找到: \(path)"
+            return L10n.t("文档库 \(name) 出现在多个分类中: \(categories.map(\.folderName).joined(separator: ", "))，请带分类名",
+                          "Library \(name) exists in several categories: \(categories.map(\.folderName).joined(separator: ", ")) — include the category")
+        case .notFound(let path): return L10n.t("未找到: \(path)", "Not found: \(path)")
         }
     }
 }

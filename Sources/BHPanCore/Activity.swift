@@ -33,10 +33,12 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
     public var ok: Bool?
     public var itemIdentifier: String?
     public var cancelled: Bool?
+    /// Bytes transferred so far while the transfer is active.
+    public var bytesDone: Int64?
 
     public init(id: String = UUID().uuidString, kind: TransferKind, name: String, size: Int64,
                 startedAt: Double = Date().timeIntervalSince1970, endedAt: Double? = nil, ok: Bool? = nil,
-                itemIdentifier: String? = nil, cancelled: Bool? = nil) {
+                itemIdentifier: String? = nil, cancelled: Bool? = nil, bytesDone: Int64? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
@@ -46,6 +48,7 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
         self.ok = ok
         self.itemIdentifier = itemIdentifier
         self.cancelled = cancelled
+        self.bytesDone = bytesDone
     }
 
     public var startedDate: Date { Date(timeIntervalSince1970: startedAt) }
@@ -94,6 +97,14 @@ public final class ActivityStore: @unchecked Sendable {
             if state.recent.count > Self.maxRecent {
                 state.recent = Array(state.recent.prefix(Self.maxRecent))
             }
+        }
+    }
+
+    public func progress(_ id: String, done: Int64, total: Int64) {
+        mutate { state in
+            guard let index = state.active.firstIndex(where: { $0.id == id }) else { return }
+            state.active[index].bytesDone = done
+            if total > 0 { state.active[index].size = total }
         }
     }
 

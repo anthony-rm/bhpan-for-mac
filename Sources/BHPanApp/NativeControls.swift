@@ -1,4 +1,5 @@
 import SwiftUI
+import BHPanCore
 
 /// Native macOS 26+ Liquid Glass controls, with the pre-26 bordered styles as
 /// fallback so the macOS 13 floor keeps working. Shared verbatim with Keepers

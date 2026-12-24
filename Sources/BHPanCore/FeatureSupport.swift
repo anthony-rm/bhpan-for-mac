@@ -357,13 +357,7 @@ public enum ConflictUploadOutcome: Sendable {
 
 public enum UploadConflict {
     public static func name(for name: String, date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let stamp = formatter.string(from: date)
-        let ext = (name as NSString).pathExtension
-        let stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
-        return ext.isEmpty ? "\(stem) (conflict \(stamp))" : "\(stem) (conflict \(stamp)).\(ext)"
+        PathRules.conflictFileName(for: name, at: date)
     }
 
     public static func hasConflict(remote: [DirEntry], existingDocid: String, cachedRev: String) -> Bool {

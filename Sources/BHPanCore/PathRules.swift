@@ -42,17 +42,19 @@ public enum PathRules {
         return (String(name[..<dot]), String(name[dot...]))
     }
 
-    /// `dir/report.pdf` -> `dir/report (conflict 2026-12-22 2145).pdf`
-    public static func conflictPath(for path: String, at date: Date, timeZone: TimeZone = .current) -> String {
-        let parent = parent(of: path)
-        let name = name(of: path)
+    /// `report.pdf` -> `report (conflict 2026-12-22 21.45.03).pdf`
+    public static func conflictFileName(for name: String, at date: Date, timeZone: TimeZone = .current) -> String {
         let (base, ext) = splitExtension(name)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HHmm"
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         let stamp = formatter.string(from: date)
-        let conflictName = "\(base) (conflict \(stamp))\(ext)"
-        return join(parent, conflictName)
+        return "\(base) (conflict \(stamp))\(ext)"
+    }
+
+    /// `dir/report.pdf` -> `dir/report (conflict 2026-12-22 21.45.03).pdf`
+    public static func conflictPath(for path: String, at date: Date, timeZone: TimeZone = .current) -> String {
+        join(parent(of: path), conflictFileName(for: name(of: path), at: date, timeZone: timeZone))
     }
 }

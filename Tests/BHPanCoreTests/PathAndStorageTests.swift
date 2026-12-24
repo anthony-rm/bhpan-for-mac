@@ -27,8 +27,7 @@ import Testing
     #expect(path.hasSuffix(").pdf"))
     #expect(PathRules.parent(of: path) == "docs")
     let dir = PathRules.conflictPath(for: "folder", at: date, timeZone: utc)
-    #expect(dir.hasPrefix("folder (conflict 2026-12-22 "))
-    #expect(!dir.contains("."))
+    #expect(dir == "folder (conflict 2026-12-22 15.06.40)")
     let noExt = PathRules.conflictPath(for: "README", at: date, timeZone: utc)
     #expect(noExt.hasPrefix("README (conflict "))
 }
