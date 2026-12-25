@@ -294,7 +294,7 @@ struct SettingsView: View {
                     Button(L10n.t("打开系统设置", "Open System Settings")) {
                         model.openExtensionsSettings()
                     }
-                    .nativeProminentButton()
+                    .nativeProminentButton(tint: AppTheme.brand)
                 }
                 Button(L10n.t("在 Finder 中打开", "Open in Finder")) {
                     model.openFinderLocation()

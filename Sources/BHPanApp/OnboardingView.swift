@@ -82,7 +82,7 @@ struct OnboardingView: View {
                 Text(L10n.t("开始", "Get started"))
                     .frame(minWidth: 240)
             }
-            .nativeProminentButton()
+            .nativeProminentButton(tint: AppTheme.brand)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
             .padding(.top, 26)
@@ -102,7 +102,7 @@ struct OnboardingView: View {
                 Text(L10n.t("通过浏览器登录", "Sign in with browser"))
                     .frame(maxWidth: .infinity)
             }
-            .nativeProminentButton()
+            .nativeProminentButton(tint: AppTheme.brand)
             .controlSize(.large)
             .disabled(model.loginBusy)
             .frame(maxWidth: 340)
@@ -209,7 +209,7 @@ struct OnboardingView: View {
                 Button(L10n.t("打开系统设置", "Open System Settings")) {
                     model.openExtensionsSettings()
                 }
-                .nativeProminentButton()
+                .nativeProminentButton(tint: AppTheme.brand)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
             }
@@ -243,7 +243,7 @@ struct OnboardingView: View {
                     Button(L10n.t("完成", "Done")) {
                         model.finishOnboarding()
                     }
-                    .nativeProminentButton()
+                    .nativeProminentButton(tint: AppTheme.brand)
                     .keyboardShortcut(.defaultAction)
                 } else {
                     Button(L10n.t("完成", "Done")) {

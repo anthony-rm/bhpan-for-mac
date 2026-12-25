@@ -63,7 +63,7 @@ struct SharingSettingsContent: View {
                 Button(L10n.t("创建", "Create")) {
                     Task { await model.createOwnLink() }
                 }
-                .nativeProminentButton()
+                .nativeProminentButton(tint: AppTheme.brand)
                 .disabled(model.ownLinkPath.trimmingCharacters(in: .whitespaces).isEmpty || model.ownLinkBusy)
             }
         }
@@ -236,7 +236,7 @@ struct SharingSettingsContent: View {
                 Button(L10n.t("保存", "Save")) {
                     Task { await model.saveOwnLinkEdit() }
                 }
-                .nativeProminentButton()
+                .nativeProminentButton(tint: AppTheme.brand)
             }
         }
         .padding(12)
@@ -269,7 +269,7 @@ struct SharingSettingsContent: View {
                 Button(L10n.t("添加", "Add")) {
                     Task { await model.addShareLink() }
                 }
-                .nativeProminentButton()
+                .nativeProminentButton(tint: AppTheme.brand)
                 .disabled(model.linkInput.trimmingCharacters(in: .whitespaces).isEmpty || model.linkBusy)
             }
             .padding(12)

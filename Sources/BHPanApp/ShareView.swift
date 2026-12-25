@@ -203,7 +203,7 @@ struct ShareView: View {
                 Button(L10n.t("关闭", "Close")) {
                     model.onClose?()
                 }
-                .nativeProminentButton()
+                .nativeProminentButton(tint: AppTheme.brand)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -306,7 +306,7 @@ struct ShareView: View {
                 Button(L10n.t("创建", "Create")) {
                     Task { await model.create() }
                 }
-                .nativeProminentButton()
+                .nativeProminentButton(tint: AppTheme.brand)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.busy || model.name.isEmpty)
             }
@@ -360,7 +360,7 @@ struct ShareView: View {
                 Button(model.copied ? L10n.t("已复制", "Copied") : L10n.t("复制链接", "Copy Link")) {
                     model.copyLink()
                 }
-                .nativeProminentButton()
+                .nativeProminentButton(tint: AppTheme.brand)
                 Button(L10n.t("在网页中打开", "Open in Web")) {
                     if let url = URL(string: link.url) { NSWorkspace.shared.open(url) }
                 }

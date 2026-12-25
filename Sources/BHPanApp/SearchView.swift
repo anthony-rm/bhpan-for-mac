@@ -33,7 +33,7 @@ struct SearchView: View {
                     Button(L10n.t("搜索", "Search")) {
                         Task { await model.runSearch() }
                     }
-                    .nativeProminentButton()
+                    .nativeProminentButton(tint: AppTheme.brand)
                     .disabled(model.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty || model.searchBusy)
                 }
                 if model.searchBusy && !model.searchResults.isEmpty {
