@@ -109,6 +109,67 @@ struct ResilienceTests {
         #expect(store.snapshot().recent.first?.bytesDone == 40)
     }
 
+    private func makeExpiredStubClient() -> (client: BHPanClient, session: URLSession) {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let auth = UserSession(server: "https://bhpan.test", account: "a", clientId: "c", clientSecret: "s",
+                               redirectURI: "http://127.0.0.1:8765/callback", accessToken: "tok", refreshToken: "rt",
+                               expiresAt: Date().addingTimeInterval(-60))
+        return (BHPanClient(session: auth, http: session), session)
+    }
+
+    @Test func refreshRejectionIsSessionExpired() async throws {
+        defer { StubURLProtocol.reset() }
+        StubURLProtocol.handler = { _ in
+            StubResponse(status: 400, headers: [:], chunks: [Data(#"{"error":"invalid_grant"}"#.utf8)])
+        }
+        let (client, session) = makeExpiredStubClient()
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await client.quota()
+            Issue.record("expected refresh failure")
+        } catch let error as APIError {
+            #expect(error.status == 401)
+        } catch {
+            Issue.record("unexpected error: \(error)")
+        }
+    }
+
+    @Test func refreshServerErrorIsNotSessionExpired() async throws {
+        defer { StubURLProtocol.reset() }
+        StubURLProtocol.handler = { _ in
+            StubResponse(status: 503, headers: [:], chunks: [Data("busy".utf8)])
+        }
+        let (client, session) = makeExpiredStubClient()
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await client.quota()
+            Issue.record("expected refresh failure")
+        } catch let error as APIError {
+            #expect(error.status == 503)
+        } catch {
+            Issue.record("unexpected error: \(error)")
+        }
+    }
+
+    @Test func refreshOfflineErrorIsNotSessionExpired() async throws {
+        defer { StubURLProtocol.reset() }
+        StubURLProtocol.handler = { _ in
+            StubResponse(status: 0, headers: [:], chunks: [], immediateFailure: URLError(.notConnectedToInternet))
+        }
+        let (client, session) = makeExpiredStubClient()
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await client.quota()
+            Issue.record("expected refresh failure")
+        } catch let error as APIError {
+            #expect(error.status == 0)
+        } catch {
+            Issue.record("unexpected error: \(error)")
+        }
+    }
+
     private func makeStubClient() -> (client: BHPanClient, session: URLSession) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
@@ -205,6 +266,7 @@ struct StubResponse {
     var headers: [String: String]
     var chunks: [Data]
     var failure: Error?
+    var immediateFailure: Error? = nil
 }
 
 final class StubURLProtocol: URLProtocol {
@@ -230,6 +292,10 @@ final class StubURLProtocol: URLProtocol {
         Self.lock.unlock()
         guard let response = handler?(request) else {
             client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        if let failure = response.immediateFailure {
+            client?.urlProtocol(self, didFailWithError: failure)
             return
         }
         let url = request.url ?? URL(string: "https://bhpan.test")!

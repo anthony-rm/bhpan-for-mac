@@ -75,6 +75,24 @@ import Testing
     #expect(updated.expiresAt > Date())
 }
 
+@Test func sessionNeedsSignInOnlyWhenExpiredWithoutRefreshToken() {
+    let expired = Date().addingTimeInterval(-60)
+    let future = Date().addingTimeInterval(3600)
+    var session = UserSession(server: "https://bhpan.buaa.edu.cn", account: "a", clientId: "c", clientSecret: "s",
+                              redirectURI: "http://127.0.0.1:8765/callback", accessToken: "at", refreshToken: "",
+                              expiresAt: expired)
+    #expect(session.needsSignIn())
+    session.refreshToken = "rt"
+    #expect(!session.needsSignIn())
+    #expect(session.accessTokenNeedsRefresh())
+    session.expiresAt = future
+    #expect(!session.needsSignIn())
+    #expect(!session.accessTokenNeedsRefresh())
+    session.expiresAt = Date().addingTimeInterval(60)
+    #expect(session.accessTokenNeedsRefresh())
+    #expect(!session.needsSignIn())
+}
+
 @Test func randomStateIsLongEnough() {
     #expect(OAuthClient.randomState().count >= 8)
     #expect(OAuthClient.randomState() != OAuthClient.randomState())

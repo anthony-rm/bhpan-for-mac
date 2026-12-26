@@ -118,6 +118,18 @@ public struct UserSession: Codable, Equatable, Sendable {
     }
 }
 
+public extension UserSession {
+    /// True when the access token is past expiry with no refresh token to renew it.
+    func needsSignIn(at date: Date = Date()) -> Bool {
+        expiresAt <= date && refreshToken.isEmpty
+    }
+
+    /// True when the access token should be refreshed before the next request.
+    func accessTokenNeedsRefresh(at date: Date = Date(), window: TimeInterval = 120) -> Bool {
+        expiresAt.timeIntervalSince(date) <= window
+    }
+}
+
 public struct AppConfig: Codable, Equatable, Sendable {
     public static let defaultLocalRoot = "~/北航云盘"
 

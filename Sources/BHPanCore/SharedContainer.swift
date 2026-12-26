@@ -90,7 +90,7 @@ public enum SessionRefreshCoordinator {
         semaphore.wait()
         switch result {
         case .success(let fresh):
-            try? store.save(fresh)
+            try store.save(fresh)
             return fresh
         case .failure(let error):
             throw error

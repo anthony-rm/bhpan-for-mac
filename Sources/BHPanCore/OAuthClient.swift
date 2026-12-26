@@ -10,6 +10,22 @@ public struct OAuthError: Error, LocalizedError, Equatable, Sendable {
     public var localizedDescription: String { message }
 }
 
+public struct OAuthTokenRequestError: Error, LocalizedError, Equatable, Sendable {
+    public var status: Int
+    public var body: String
+
+    public init(status: Int, body: String) {
+        self.status = status
+        self.body = body
+    }
+
+    public var isAuthRejection: Bool { [400, 401, 403].contains(status) }
+
+    public var localizedDescription: String {
+        L10n.t("获取登录令牌失败: \(body)", "Could not obtain the sign-in token: \(body)")
+    }
+}
+
 public struct OAuthTokenPayload: Decodable, Equatable, Sendable {
     public var accessToken: String
     public var refreshToken: String?
@@ -205,8 +221,11 @@ public final class OAuthClient: @unchecked Sendable {
         request.setValue("Basic " + basic, forHTTPHeaderField: "Authorization")
         request.httpBody = Data(Self.formEncode(form).utf8)
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw OAuthError(L10n.t("获取登录令牌失败: \(Self.shortBody(data))", "Could not obtain the sign-in token: \(Self.shortBody(data))"))
+        guard let http = response as? HTTPURLResponse else {
+            throw OAuthError(L10n.t("无效响应", "Invalid response"))
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw OAuthTokenRequestError(status: http.statusCode, body: Self.shortBody(data))
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

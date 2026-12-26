@@ -619,7 +619,7 @@ public actor BHPanClient: RemoteAPI {
     // MARK: - Transport
 
     private func validToken() async throws -> String {
-        if session.expiresAt.timeIntervalSinceNow > 120 { return session.accessToken }
+        if !session.accessTokenNeedsRefresh() { return session.accessToken }
         try await refresh()
         return session.accessToken
     }
@@ -632,10 +632,24 @@ public actor BHPanClient: RemoteAPI {
                 let fresh = try await oauth.refresh(session: session)
                 session = fresh
             }
-        } catch {
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as OAuthTokenRequestError where error.isAuthRejection {
             throw APIError(status: 401, code: nil,
                            message: L10n.t("登录已过期，请重新登录（\(error.localizedDescription)）",
                                             "Session expired — sign in again (\(error.localizedDescription))"))
+        } catch let error as OAuthTokenRequestError {
+            throw APIError(status: error.status, code: nil,
+                           message: L10n.t("云盘服务暂时不可用 (HTTP \(error.status))，请稍后重试",
+                                            "The drive service is temporarily unavailable (HTTP \(error.status)) — try again later"))
+        } catch let error as URLError {
+            throw APIError(status: 0, code: nil,
+                           message: L10n.t("无法连接云盘，请稍后重试（\(error.localizedDescription)）",
+                                            "Could not reach the drive — try again later (\(error.localizedDescription))"))
+        } catch {
+            throw APIError(status: 0, code: nil,
+                           message: L10n.t("无法刷新登录令牌，请稍后重试（\(error.localizedDescription)）",
+                                            "Could not refresh the sign-in token — try again later (\(error.localizedDescription))"))
         }
     }
 

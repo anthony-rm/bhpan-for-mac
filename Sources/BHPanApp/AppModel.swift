@@ -93,6 +93,7 @@ final class AppModel: ObservableObject {
     private var probedEnabled: Bool?
     private var client: BHPanClient?
     private var expiryNotifiedFor: Int?
+    private var sessionRefreshFailed = false
     private static let searchPageSize = 50
 
     var onStatusChange: (() -> Void)?
@@ -134,7 +135,7 @@ final class AppModel: ObservableObject {
         L10n.apply(config.language)
         self.domainEnabled = FinderLocation.isEnabled()
         self.sidebarCloudStorageVisible = FinderLocation.cloudStorageSidebarEnabled()
-        self.sessionExpired = session.map { $0.expiresAt <= Date() } ?? false
+        self.sessionExpired = session?.needsSignIn() ?? false
         self.statusText = session == nil ? L10n.t("未登录", "Signed out") : L10n.t("准备就绪", "Ready")
     }
 
@@ -171,6 +172,7 @@ final class AppModel: ObservableObject {
     private func monitorTick(tick: Int) async {
         if tick % 3 == 0 {
             await refreshEnabledState()
+            syncSessionFromStore()
         } else if probedEnabled == nil {
             // The plist can be stale; once the behavioural probe is conclusive it wins.
             applyEnabledState(FinderLocation.isEnabled())
@@ -196,13 +198,36 @@ final class AppModel: ObservableObject {
             let visible = FinderLocation.cloudStorageSidebarEnabled()
             if visible != sidebarCloudStorageVisible { sidebarCloudStorageVisible = visible }
         }
-        let nowExpired = session.map { $0.expiresAt <= Date() } ?? false
-        if nowExpired != sessionExpired {
-            sessionExpired = nowExpired
-            updateStatus(statusLine())
-            onStatusChange?()
-        }
         checkSessionExpiry()
+    }
+
+    /// AppModel's session snapshot is only a view of the shared file: the app's
+    /// client, the Finder extension and the CLI all refresh the 1-hour access
+    /// token and rotate the refresh token on disk.
+    private func syncSessionFromStore() {
+        guard let stored = sessionStore.load() else { return }
+        guard stored.accessToken != session?.accessToken || stored.expiresAt != session?.expiresAt else { return }
+        session = stored
+        if stored.expiresAt > Date() {
+            sessionRefreshFailed = false
+            expiryNotifiedFor = nil
+        }
+        refreshSessionExpiryState()
+    }
+
+    private func refreshSessionExpiryState() {
+        let expired = session.map { $0.needsSignIn() || sessionRefreshFailed } ?? false
+        guard expired != sessionExpired else { return }
+        sessionExpired = expired
+        updateStatus(statusLine())
+        onStatusChange?()
+    }
+
+    private func recordAPIError(_ error: Error) {
+        if let api = error as? APIError, api.status == 401 {
+            sessionRefreshFailed = true
+            refreshSessionExpiryState()
+        }
     }
 
     private func checkSessionExpiry() {
@@ -210,19 +235,18 @@ final class AppModel: ObservableObject {
             expiryNotifiedFor = nil
             return
         }
-        let remaining = session.expiresAt.timeIntervalSinceNow
-        guard remaining < 48 * 3600 else { return }
+        guard sessionExpired else {
+            expiryNotifiedFor = nil
+            return
+        }
         let stamp = Int(session.expiresAt.timeIntervalSince1970)
         guard expiryNotifiedFor != stamp else { return }
         expiryNotifiedFor = stamp
-        let title = remaining <= 0
-            ? L10n.t("登录已过期", "Session expired")
-            : L10n.t("登录即将过期", "Session expiring soon")
-        let body = remaining <= 0
-            ? L10n.t("打开 bhpan 重新登录以继续使用 Finder 位置。", "Open bhpan and sign in again to keep the Finder location working.")
-            : L10n.t("将在 \(Fmt.dateTime(session.expiresAt)) 过期，届时请重新登录。",
-                     "Expires \(Fmt.dateTime(session.expiresAt)) — sign in again before then.")
-        Self.postLocalNotification(id: "bhpan-session-expiry-\(stamp)", title: title, body: body)
+        Self.postLocalNotification(
+            id: "bhpan-session-expiry-\(stamp)",
+            title: L10n.t("登录已过期", "Session expired"),
+            body: L10n.t("打开 bhpan 重新登录以继续使用 Finder 位置。",
+                         "Open bhpan and sign in again to keep the Finder location working."))
     }
 
     func refreshExtensionState() {
@@ -305,8 +329,11 @@ final class AppModel: ObservableObject {
         if client == nil {
             client = BHPanClient(session: session, store: sessionStore)
         }
-        if let fresh = try? await client?.quota() {
-            quota = fresh
+        do {
+            if let fresh = try await client?.quota() { quota = fresh }
+            syncSessionFromStore()
+        } catch {
+            recordAPIError(error)
         }
     }
 
@@ -414,6 +441,9 @@ final class AppModel: ObservableObject {
         }
         try sessionStore.save(final)
         self.session = final
+        sessionRefreshFailed = false
+        expiryNotifiedFor = nil
+        refreshSessionExpiryState()
         await bootstrapLoggedIn()
         if onboardingStep == 1 { onboardingStep = 2 }
     }
@@ -424,6 +454,9 @@ final class AppModel: ObservableObject {
         let oldSession = session
         sessionStore.clear()
         session = nil
+        sessionRefreshFailed = false
+        expiryNotifiedFor = nil
+        sessionExpired = false
         client = nil
         libraries = []
         quota = nil
@@ -446,6 +479,7 @@ final class AppModel: ObservableObject {
         }
         client = BHPanClient(session: session, store: sessionStore)
         await refreshLibraries()
+        syncSessionFromStore()
         let pinExtras = await pinnedContainerIds()
         FinderLocation.signalChange(extra: LibraryCategory.allCases.map { FinderIdentifiers.category($0) } + libraries.map(\.id) + pinExtras)
         do {
@@ -470,8 +504,10 @@ final class AppModel: ObservableObject {
         guard let client else { return }
         do {
             libraries = try await client.allLibraries()
+            syncSessionFromStore()
         } catch {
             lastError = error.localizedDescription
+            recordAPIError(error)
         }
     }
 
@@ -718,9 +754,11 @@ final class AppModel: ObservableObject {
             }
             ownLinkMessage = nil
             ownLinkMessageIsError = false
+            syncSessionFromStore()
         } catch {
             ownLinkMessage = error.localizedDescription
             ownLinkMessageIsError = true
+            recordAPIError(error)
         }
     }
 
@@ -1033,6 +1071,7 @@ final class AppModel: ObservableObject {
                 updateStatus(statusLine())
             } catch {
                 lastError = error.localizedDescription
+                recordAPIError(error)
                 updateStatus(error.localizedDescription)
             }
         }
