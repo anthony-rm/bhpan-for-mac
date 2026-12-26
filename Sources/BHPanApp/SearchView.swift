@@ -7,14 +7,14 @@ struct SearchView: View {
     var body: some View {
         ZStack {
             AppBackdrop()
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: DesignSpacing.wide) {
                 PageHeader(title: L10n.t("搜索", "Search")) {
                     if !model.searchResults.isEmpty {
                         CountBadge(text: L10n.t("\(model.searchResults.count) 个结果",
                                                  "\(model.searchResults.count) results"))
                     }
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: DesignSpacing.base) {
                     TextField(L10n.t("搜索云盘", "Search drive"), text: $model.searchQuery)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.large)
@@ -24,7 +24,7 @@ struct SearchView: View {
                             model.clearSearch()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 15))
+                                .font(.system(size: DesignSize.glyphMedium))
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.tertiary)
@@ -42,9 +42,9 @@ struct SearchView: View {
                 }
                 resultsArea
             }
-            .padding(.top, 38)
-            .padding(.horizontal, 22)
-            .padding(.bottom, 18)
+            .padding(.top, DesignSpacing.chromeTop)
+            .padding(.horizontal, DesignSpacing.windowEdge)
+            .padding(.bottom, DesignSpacing.windowBottom)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minWidth: 540, minHeight: 380)
@@ -65,14 +65,14 @@ struct SearchView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .nativeScrollCard(cornerRadius: 16)
+            .nativeScrollCard(cornerRadius: DesignRadius.card)
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(model.searchResults.enumerated()), id: \.offset) { index, result in
                         resultRow(result)
                         if index < model.searchResults.count - 1 {
-                            Divider().padding(.leading, 42)
+                            Divider().padding(.leading, DesignSpacing.medium + DesignSize.rowIcon + DesignSpacing.base)
                         }
                     }
                     if model.searchHasMore {
@@ -80,26 +80,26 @@ struct SearchView: View {
                             Task { await model.loadMoreSearchResults() }
                         }
                         .nativeButton()
-                        .padding(.vertical, 10)
+                        .padding(.vertical, DesignSpacing.medium)
                         .disabled(model.searchBusy)
                     }
                 }
             }
             .frame(maxHeight: .infinity)
-            .nativeScrollCard(cornerRadius: 16)
+            .nativeScrollCard(cornerRadius: DesignRadius.card)
         }
     }
 
     private func resultRow(_ result: SearchResult) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: DesignSpacing.tight) {
             Button {
                 model.revealSearchResult(result)
             } label: {
-                HStack(spacing: 9) {
+                HStack(spacing: DesignSpacing.base) {
                     Image(systemName: result.isDir ? "folder.fill" : "doc.fill")
                         .foregroundStyle(AppTheme.brand)
-                        .frame(width: 22)
-                    VStack(alignment: .leading, spacing: 1) {
+                        .frame(width: DesignSize.rowIcon)
+                    VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                         Text(result.name)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -111,14 +111,14 @@ struct SearchView: View {
                                 .truncationMode(.middle)
                         }
                     }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: DesignSpacing.base)
                     Text(result.isDir ? "—" : Fmt.bytes(result.size))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-                .padding(.leading, 12)
-                .padding(.vertical, 9)
+                .padding(.leading, DesignSpacing.medium)
+                .padding(.vertical, DesignSpacing.base)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -131,7 +131,7 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("在网页中打开", "Open in Web"))
-            .padding(.horizontal, 10)
+            .padding(.horizontal, DesignSpacing.medium)
         }
     }
 }

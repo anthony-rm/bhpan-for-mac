@@ -77,7 +77,7 @@ struct VersionsView: View {
     var body: some View {
         ZStack {
             AppBackdrop()
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: DesignSpacing.wide) {
                 PageHeader(title: L10n.t("版本历史", "Version History"), subtitle: model.name) {
                     if !model.revisions.isEmpty {
                         CountBadge(text: "\(model.revisions.count)")
@@ -89,9 +89,9 @@ struct VersionsView: View {
                 }
                 content
             }
-            .padding(.top, 38)
-            .padding(.horizontal, 22)
-            .padding(.bottom, 18)
+            .padding(.top, DesignSpacing.chromeTop)
+            .padding(.horizontal, DesignSpacing.windowEdge)
+            .padding(.bottom, DesignSpacing.windowBottom)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minWidth: 540, minHeight: 380)
@@ -112,7 +112,7 @@ struct VersionsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .nativeScrollCard(cornerRadius: 16)
+            .nativeScrollCard(cornerRadius: DesignRadius.card)
         } else {
             if let message = model.message {
                 StatusLine(text: message, isError: model.messageIsError)
@@ -122,25 +122,25 @@ struct VersionsView: View {
                     ForEach(Array(model.revisions.enumerated()), id: \.offset) { index, revision in
                         row(index: index, revision: revision)
                         if index < model.revisions.count - 1 {
-                            Divider().padding(.leading, 58)
+                            Divider().padding(.leading, DesignSpacing.medium * 2 + 34)
                         }
                     }
                 }
             }
             .frame(maxHeight: .infinity)
-            .nativeScrollCard(cornerRadius: 16)
+            .nativeScrollCard(cornerRadius: DesignRadius.card)
         }
     }
 
     private func row(index: Int, revision: FileRevision) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: DesignSpacing.medium) {
             Text("#\(index + 1)")
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: 34, height: 22)
-                .background(Color.primary.opacity(0.05), in: Capsule())
-            VStack(alignment: .leading, spacing: 1) {
+                .background(DesignPalette.fill, in: Capsule())
+            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                 Text(Fmt.dateTime(revision.modified))
                     .font(.callout.weight(.medium))
                 Text("\(Fmt.bytes(revision.size)) · \(String(revision.rev.prefix(10)))"
@@ -150,7 +150,7 @@ struct VersionsView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: DesignSpacing.base)
             if model.busyRev == revision.rev {
                 ProgressView()
                     .controlSize(.small)
@@ -163,7 +163,7 @@ struct VersionsView: View {
                 .disabled(model.busyRev != nil)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, DesignSpacing.medium)
+        .padding(.vertical, DesignSpacing.base)
     }
 }

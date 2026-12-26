@@ -33,15 +33,15 @@ struct SettingsView: View {
     var body: some View {
         ZStack {
             AppBackdrop()
-            HStack(spacing: 14) {
+            HStack(spacing: DesignSpacing.wide) {
                 sidebar
                 detail
             }
-            .padding(.top, 36)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            .padding(.top, DesignSpacing.chromeTop)
+            .padding(.horizontal, DesignSpacing.windowEdge)
+            .padding(.bottom, DesignSpacing.windowBottom)
         }
-        .frame(minWidth: 900, minHeight: 600)
+        .frame(minWidth: 900, minHeight: 620)
         .tint(AppTheme.brand)
         .onAppear {
             model.refreshDomainStatus()
@@ -70,10 +70,10 @@ struct SettingsView: View {
     // MARK: - Sidebar
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                AppIconMark(size: 36)
-                VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: DesignSpacing.tight) {
+            HStack(spacing: DesignSpacing.medium) {
+                AppIconMark(size: DesignSize.headerTile)
+                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                     Text("bhpan")
                         .font(.headline)
                     Text(accountName)
@@ -83,26 +83,26 @@ struct SettingsView: View {
                         .truncationMode(.middle)
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 4)
-            .padding(.bottom, 12)
+            .padding(.horizontal, DesignSpacing.compact)
+            .padding(.top, DesignSpacing.tight)
+            .padding(.bottom, DesignSpacing.medium)
 
             ForEach(SettingsSection.allCases) { section in
                 sidebarButton(section)
             }
 
-            Spacer(minLength: 12)
+            Spacer(minLength: DesignSpacing.medium)
 
             Text("v\(model.appVersion)")
                 .font(.caption2)
                 .monospacedDigit()
                 .foregroundStyle(.tertiary)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, DesignSpacing.base)
         }
-        .padding(12)
+        .padding(DesignSpacing.medium)
         .frame(width: 190)
         .frame(maxHeight: .infinity, alignment: .top)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private func sidebarButton(_ section: SettingsSection) -> some View {
@@ -111,32 +111,32 @@ struct SettingsView: View {
         return Button {
             model.settingsSection = section
         } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: DesignSpacing.base) {
                 Image(systemName: section.systemName)
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 18)
+                    .font(.system(size: DesignSize.glyphSmall, weight: .medium))
+                    .frame(width: DesignSize.sidebarGlyph)
                     .foregroundStyle(selected ? AppTheme.brand : Color.secondary)
                 Text(section.title)
                     .font(.callout.weight(selected ? .semibold : .regular))
                     .lineLimit(1)
-                Spacer(minLength: 4)
+                Spacer(minLength: DesignSpacing.tight)
                 if let badge {
                     Text("\(badge)")
                         .font(.caption2.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(selected ? AppTheme.brand : Color.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background((selected ? AppTheme.brand : Color.primary).opacity(0.12), in: Capsule())
+                        .padding(.horizontal, DesignSpacing.compact)
+                        .padding(.vertical, DesignSpacing.hairline)
+                        .background(selected ? DesignPalette.brandTint : DesignPalette.chip, in: Capsule())
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, DesignSpacing.base)
+            .padding(.vertical, DesignSpacing.compact)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .foregroundStyle(selected ? AppTheme.brand : Color.primary)
-            .background(selected ? AppTheme.brand.opacity(0.12) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(selected ? DesignPalette.brandTint : Color.clear,
+                        in: RoundedRectangle(cornerRadius: DesignRadius.row, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -144,14 +144,14 @@ struct SettingsView: View {
     // MARK: - Detail
 
     private var detail: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
             PageHeader(title: model.settingsSection.title) {
                 headerTrailing
             }
             ScrollView {
                 sectionContent
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, DesignSpacing.compact)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -223,7 +223,7 @@ struct SettingsView: View {
     // MARK: - Overview
 
     private var overviewContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
             accountCard
             finderCard
             storageCard
@@ -231,22 +231,22 @@ struct SettingsView: View {
     }
 
     private var accountCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                IconTile(systemName: "person.fill", tint: AppTheme.brand, size: 38)
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "person.fill", tint: AppTheme.brand, size: DesignSize.headerTile)
                 Text(accountName)
                     .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer(minLength: 8)
+                Spacer(minLength: DesignSpacing.base)
                 Button(L10n.t("退出登录", "Sign out")) {
                     model.logout()
                 }
                 .nativeButton()
             }
             if let quota = model.quota, quota.allocated > 0 {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                VStack(alignment: .leading, spacing: DesignSpacing.base) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.compact) {
                         Text(Fmt.bytes(quota.used))
                             .font(.title2.weight(.semibold))
                             .monospacedDigit()
@@ -254,7 +254,7 @@ struct SettingsView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
-                        Spacer(minLength: 8)
+                        Spacer(minLength: DesignSpacing.base)
                         Text(Fmt.percent(quota.fraction))
                             .font(.callout.weight(.semibold))
                             .monospacedDigit()
@@ -264,24 +264,24 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var finderCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
                 IconTile(systemName: model.domainEnabled ? "folder.fill" : "folder",
                          tint: model.domainEnabled ? AppTheme.good : AppTheme.warn,
-                         size: 38)
-                VStack(alignment: .leading, spacing: 2) {
+                         size: DesignSize.headerTile)
+                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                     Text(L10n.t("Finder 位置", "Finder location"))
                         .font(.headline)
-                    HStack(spacing: 5) {
+                    HStack(spacing: DesignSpacing.compact) {
                         Circle()
                             .fill(model.domainEnabled ? AppTheme.good : AppTheme.warn)
-                            .frame(width: 6, height: 6)
+                            .frame(width: DesignSize.statusDot, height: DesignSize.statusDot)
                         Text(model.domainEnabled
                              ? L10n.t("已显示在位置中", "Available under Locations")
                              : L10n.t("未启用", "Not enabled"))
@@ -289,7 +289,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: DesignSpacing.base)
                 if !model.domainEnabled {
                     Button(L10n.t("打开系统设置", "Open System Settings")) {
                         model.openExtensionsSettings()
@@ -310,7 +310,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.domainEnabled && model.sidebarCloudStorageVisible == false {
-                HStack(spacing: 8) {
+                HStack(spacing: DesignSpacing.base) {
                     Image(systemName: "sidebar.left")
                         .foregroundStyle(AppTheme.warn)
                     Text(L10n.t("访达侧边栏的「云存储」分组未开启，位置不会出现在侧边栏。",
@@ -318,7 +318,7 @@ struct SettingsView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: DesignSpacing.base)
                     Button(L10n.t("在访达侧边栏中显示", "Show in Finder Sidebar")) {
                         model.enableFinderSidebarDisplay()
                     }
@@ -327,18 +327,18 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var storageCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                IconTile(systemName: "internaldrive.fill", tint: AppTheme.brand, size: 34)
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "internaldrive.fill", tint: AppTheme.brand, size: DesignSize.headerTile)
                 Text(L10n.t("存储", "Storage"))
                     .font(.headline)
-                Spacer(minLength: 8)
+                Spacer(minLength: DesignSpacing.base)
                 if let message = model.cacheClearMessage {
                     Text(message)
                         .font(.callout)
@@ -352,14 +352,14 @@ struct SettingsView: View {
                 .nativeButton()
             }
             if let stats = model.cacheStats {
-                HStack(spacing: 10) {
+                HStack(spacing: DesignSpacing.medium) {
                     StatTile(title: L10n.t("本机已下载", "Downloaded locally"),
                              value: "\(stats.downloadedFiles) \(L10n.t("个文件", "files")) · \(Fmt.bytes(stats.downloadedBytes))")
                     StatTile(title: L10n.t("已索引条目", "Indexed entries"), value: "\(stats.records)")
                     StatTile(title: L10n.t("元数据缓存", "Metadata cache"), value: Fmt.bytes(stats.metadataBytes))
                 }
             } else {
-                HStack(spacing: 7) {
+                HStack(spacing: DesignSpacing.compact) {
                     ProgressView().controlSize(.small)
                     Text(L10n.t("正在统计…", "Measuring…"))
                         .font(.callout)
@@ -371,9 +371,9 @@ struct SettingsView: View {
                         value: "\(Fmt.bytes(free)) / \(Fmt.bytes(total))")
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     // MARK: - Transfers
@@ -381,36 +381,36 @@ struct SettingsView: View {
     private var transfersContent: some View {
         let active = model.activity.active
         let recent = Array(model.activity.recent.prefix(10))
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: DesignSpacing.wide) {
             if active.isEmpty && recent.isEmpty {
                 EmptyState(systemName: "arrow.up.arrow.down", title: L10n.t("暂无传输", "No transfers yet"))
                     .frame(maxWidth: .infinity)
-                    .nativeGlassCard(cornerRadius: 18)
+                    .nativeGlassCard(cornerRadius: DesignRadius.card)
             } else {
                 if !active.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+                        HStack(spacing: DesignSpacing.base) {
                             Text(L10n.t("正在传输", "Transferring"))
                                 .font(.headline)
                             CountBadge(text: "\(active.count)")
                             Spacer()
                         }
-                        VStack(spacing: 8) {
+                        VStack(spacing: DesignSpacing.base) {
                             ForEach(Array(active.enumerated()), id: \.element.id) { index, record in
                                 activeTransferRow(record)
                                 if index < active.count - 1 {
-                                    Divider().padding(.leading, 33)
+                                    Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
                                 }
                             }
                         }
                     }
-                    .padding(16)
+                    .padding(DesignSpacing.wide)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .nativeGlassCard(cornerRadius: 18)
+                    .nativeGlassCard(cornerRadius: DesignRadius.card)
                 }
                 if !recent.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+                        HStack(spacing: DesignSpacing.base) {
                             Text(L10n.t("最近传输", "Recent"))
                                 .font(.headline)
                             CountBadge(text: "\(recent.count)")
@@ -420,14 +420,14 @@ struct SettingsView: View {
                             ForEach(Array(recent.enumerated()), id: \.element.id) { index, record in
                                 recentTransferRow(record)
                                 if index < recent.count - 1 {
-                                    Divider().padding(.leading, 33)
+                                    Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
                                 }
                             }
                         }
                     }
-                    .padding(16)
+                    .padding(DesignSpacing.wide)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .nativeGlassCard(cornerRadius: 18)
+                    .nativeGlassCard(cornerRadius: DesignRadius.card)
                 }
             }
             if !model.conflictCopies.isEmpty {
@@ -437,8 +437,8 @@ struct SettingsView: View {
     }
 
     private var conflictCopiesCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.base) {
                 Text(L10n.t("冲突副本", "Conflict copies"))
                     .font(.headline)
                 CountBadge(text: "\(model.conflictCopies.count)")
@@ -446,45 +446,45 @@ struct SettingsView: View {
             }
             VStack(spacing: 0) {
                 ForEach(Array(model.conflictCopies.prefix(8).enumerated()), id: \.element.id) { index, record in
-                    HStack(spacing: 9) {
+                    HStack(spacing: DesignSpacing.base) {
                         Image(systemName: "doc.on.doc")
                             .foregroundStyle(AppTheme.warn)
-                            .frame(width: 24)
+                            .frame(width: DesignSize.rowIcon)
                         Text(record.name)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Spacer(minLength: 8)
+                        Spacer(minLength: DesignSpacing.base)
                         Button(L10n.t("显示", "Show")) {
                             model.revealConflictCopy(record)
                         }
                         .nativeButton()
                         .controlSize(.small)
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, DesignSpacing.base)
                     if index < min(model.conflictCopies.count, 8) - 1 {
-                        Divider().padding(.leading, 33)
+                        Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
                     }
                 }
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private func activeTransferRow(_ record: TransferRecord) -> some View {
-        HStack(spacing: 9) {
+        HStack(spacing: DesignSpacing.base) {
             Image(systemName: record.kind == .download ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                .font(.system(size: 17))
+                .font(.system(size: DesignSize.glyphLarge))
                 .foregroundStyle(record.kind == .download ? AppTheme.brand : AppTheme.good)
-                .frame(width: 24)
+                .frame(width: DesignSize.rowIcon)
             Text(record.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Spacer(minLength: 8)
+            Spacer(minLength: DesignSpacing.base)
             if let done = record.bytesDone, record.size > 0 {
                 ProgressView(value: min(Double(done), Double(record.size)), total: Double(record.size))
-                    .frame(width: 76)
+                    .frame(width: DesignSize.progressBar)
                 Text(Fmt.percent(min(1, Double(done) / Double(record.size))))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -496,7 +496,7 @@ struct SettingsView: View {
                     .monospacedDigit()
             }
             if model.cancellingTransferIDs.contains(record.id) {
-                HStack(spacing: 5) {
+                HStack(spacing: DesignSpacing.compact) {
                     ProgressView().controlSize(.small)
                     Text(L10n.t("取消中…", "Cancelling…"))
                         .font(.callout)
@@ -510,18 +510,18 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, DesignSpacing.hairline)
     }
 
     private func recentTransferRow(_ record: TransferRecord) -> some View {
         let cancelled = record.cancelled == true
         let ok = record.ok == true
-        return HStack(spacing: 9) {
+        return HStack(spacing: DesignSpacing.base) {
             Image(systemName: cancelled ? "slash.circle" : (ok ? "checkmark.circle" : "xmark.circle"))
-                .font(.system(size: 15))
-                .foregroundStyle(cancelled ? AppTheme.warn : (ok ? AppTheme.good : Color.red))
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 1) {
+                .font(.system(size: DesignSize.glyphMedium))
+                .foregroundStyle(cancelled ? AppTheme.warn : (ok ? AppTheme.good : DesignPalette.danger))
+                .frame(width: DesignSize.rowIcon)
+            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                 Text(record.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -531,7 +531,7 @@ struct SettingsView: View {
                         .foregroundStyle(AppTheme.warn)
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: DesignSpacing.base)
             if record.size > 0 {
                 Text(Fmt.bytes(record.size))
                     .font(.caption)
@@ -550,23 +550,23 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, DesignSpacing.base)
     }
 
     // MARK: - Offline & Favorites
 
     private var offlineContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
             offlineCard
             favoritesCard
         }
     }
 
     private var offlineCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                IconTile(systemName: "arrow.down.circle.fill", tint: AppTheme.brand, size: 34)
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "arrow.down.circle.fill", tint: AppTheme.brand, size: DesignSize.headerTile)
+                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                     Text(L10n.t("离线内容", "Offline"))
                         .font(.headline)
                     if !model.pins.isEmpty {
@@ -576,7 +576,7 @@ struct SettingsView: View {
                             .monospacedDigit()
                     }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: DesignSpacing.base)
                 Button(L10n.t("在 Finder 中选择离线内容…", "Choose Offline Items in Finder…")) {
                     model.openFinderLocation()
                 }
@@ -589,14 +589,14 @@ struct SettingsView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(model.pins.enumerated()), id: \.element.id) { index, pin in
-                        HStack(spacing: 9) {
+                        HStack(spacing: DesignSpacing.base) {
                             Image(systemName: pin.isDir ? "folder.fill" : "doc.fill")
                                 .foregroundStyle(AppTheme.brand)
-                                .frame(width: 22)
+                                .frame(width: DesignSize.rowIcon)
                             Text(pin.name)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                            Spacer(minLength: 8)
+                            Spacer(minLength: DesignSpacing.base)
                             Button(L10n.t("显示", "Show")) {
                                 model.revealPin(pin)
                             }
@@ -608,23 +608,23 @@ struct SettingsView: View {
                             .nativeButton()
                             .controlSize(.small)
                         }
-                        .padding(.vertical, 8)
+                        .padding(.vertical, DesignSpacing.base)
                         if index < model.pins.count - 1 {
-                            Divider().padding(.leading, 31)
+                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
                         }
                     }
                 }
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var favoritesCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                IconTile(systemName: "star.fill", tint: AppTheme.warn, size: 34)
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "star.fill", tint: AppTheme.warn, size: DesignSize.headerTile)
                 Text(L10n.t("收藏", "Favorites"))
                     .font(.headline)
                 if !model.favorites.isEmpty {
@@ -639,10 +639,10 @@ struct SettingsView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(model.favorites.enumerated()), id: \.element.id) { index, item in
-                        HStack(spacing: 9) {
+                        HStack(spacing: DesignSpacing.base) {
                             Image(systemName: item.isDir ? "folder.fill" : "doc.fill")
                                 .foregroundStyle(AppTheme.brand)
-                                .frame(width: 22)
+                                .frame(width: DesignSize.rowIcon)
                             Button(item.name) {
                                 model.revealFavorite(item)
                             }
@@ -650,30 +650,30 @@ struct SettingsView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(L10n.t("在 Finder 中显示", "Reveal in Finder"))
-                            Spacer(minLength: 8)
+                            Spacer(minLength: DesignSpacing.base)
                             Button(L10n.t("移除", "Remove")) {
                                 model.removeFavorite(item)
                             }
                             .nativeButton()
                             .controlSize(.small)
                         }
-                        .padding(.vertical, 8)
+                        .padding(.vertical, DesignSpacing.base)
                         if index < model.favorites.count - 1 {
-                            Divider().padding(.leading, 31)
+                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
                         }
                     }
                 }
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     // MARK: - Advanced
 
     private var advancedContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
             mirrorCard
             languageCard
             aboutCard
@@ -681,9 +681,9 @@ struct SettingsView: View {
     }
 
     private var mirrorCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                IconTile(systemName: "arrow.triangle.2.circlepath", tint: AppTheme.brand, size: 34)
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "arrow.triangle.2.circlepath", tint: AppTheme.brand, size: DesignSize.headerTile)
                 Text(L10n.t("本地镜像", "Local mirror"))
                     .font(.headline)
                 Spacer()
@@ -693,7 +693,7 @@ struct SettingsView: View {
             }
             .toggleStyle(.checkbox)
             if model.config.mirrorEnabled {
-                HStack(spacing: 8) {
+                HStack(spacing: DesignSpacing.base) {
                     TextField(L10n.t("本地文件夹", "Local folder"), text: $model.localRootText)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { model.setLocalRoot(model.localRootText) }
@@ -708,15 +708,15 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var languageCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                IconTile(systemName: "globe", tint: AppTheme.brand, size: 34)
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "globe", tint: AppTheme.brand, size: DesignSize.headerTile)
                 Text(L10n.t("语言", "Language"))
                     .font(.headline)
                 Spacer()
@@ -730,15 +730,15 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: 320)
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var aboutCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                IconTile(systemName: "info.circle.fill", tint: AppTheme.brand, size: 34)
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "info.circle.fill", tint: AppTheme.brand, size: DesignSize.headerTile)
                 Text(L10n.t("关于", "About"))
                     .font(.headline)
                 Spacer()
@@ -748,7 +748,7 @@ struct SettingsView: View {
                 InfoRow(title: L10n.t("登录令牌有效至", "Session valid until"),
                         value: Fmt.dateTime(session.expiresAt))
             }
-            HStack(spacing: 8) {
+            HStack(spacing: DesignSpacing.base) {
                 Button(L10n.t("导出诊断报告", "Export Diagnostics")) {
                     model.exportDiagnostics()
                 }
@@ -761,9 +761,9 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 18)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     // MARK: - Own link helpers (alert message)

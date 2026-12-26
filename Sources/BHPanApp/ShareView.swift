@@ -177,8 +177,8 @@ struct ShareView: View {
                 }
             }
             .frame(width: 420, alignment: .leading)
-            .padding(.top, isForm ? 38 : 0)
-            .padding(.bottom, isForm ? 22 : 0)
+            .padding(.top, isForm ? DesignSpacing.chromeTop : 0)
+            .padding(.bottom, isForm ? DesignSpacing.windowBottom : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isForm ? .top : .center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -190,8 +190,8 @@ struct ShareView: View {
     }
 
     private var errorOnlyView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+            HStack(alignment: .top, spacing: DesignSpacing.medium) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.title3)
                     .foregroundStyle(AppTheme.warn)
@@ -207,16 +207,16 @@ struct ShareView: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(16)
+        .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlassCard(cornerRadius: 16)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var formView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                IconTile(systemName: model.isDir ? "folder.fill" : "doc.fill", tint: AppTheme.brand, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: model.isDir ? "folder.fill" : "doc.fill", tint: AppTheme.brand, size: DesignSize.dialogTile)
+                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                     Text(model.name)
                         .font(.headline)
                         .lineLimit(1)
@@ -228,14 +228,14 @@ struct ShareView: View {
                 Spacer()
             }
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: DesignSpacing.medium) {
                 labeledRow(L10n.t("标题", "Title")) {
                     TextField("", text: $model.title)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { Task { await model.create() } }
                 }
                 labeledRow(L10n.t("到期", "Expires")) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.base) {
                         Picker("", selection: $model.expiryChoice) {
                             ForEach(ShareModel.ExpiryChoice.allCases) { choice in
                                 Text(choice.label).tag(choice)
@@ -251,7 +251,7 @@ struct ShareView: View {
                     }
                 }
                 labeledRow(L10n.t("提取码", "Code")) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: DesignSpacing.base) {
                         TextField(L10n.t("提取码（可选）", "Code (optional)"), text: $model.password)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit { Task { await model.create() } }
@@ -262,7 +262,7 @@ struct ShareView: View {
                     }
                 }
                 labeledRow(L10n.t("权限", "Permissions")) {
-                    HStack(spacing: 14) {
+                    HStack(spacing: DesignSpacing.medium) {
                         Toggle(L10n.t("预览", "Preview"), isOn: $model.allowPreview)
                             .toggleStyle(.checkbox)
                         Toggle(L10n.t("下载", "Download"), isOn: $model.allowDownload)
@@ -275,7 +275,7 @@ struct ShareView: View {
                     }
                 }
                 labeledRow(L10n.t("访问次数", "Visits")) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: DesignSpacing.base) {
                         Toggle(L10n.t("限制访问次数", "Limit visits"), isOn: $model.limitVisits)
                             .toggleStyle(.checkbox)
                         if model.limitVisits {
@@ -289,15 +289,15 @@ struct ShareView: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(DesignSpacing.wide)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .nativeGlassCard(cornerRadius: 16)
+            .nativeGlassCard(cornerRadius: DesignRadius.card)
 
             if let message = model.message {
                 StatusLine(text: message, isError: model.messageIsError)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: DesignSpacing.base) {
                 Spacer()
                 Button(L10n.t("取消", "Cancel")) {
                     model.onClose?()
@@ -314,7 +314,7 @@ struct ShareView: View {
     }
 
     private func labeledRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.medium) {
             Text(label)
                 .foregroundStyle(.secondary)
                 .frame(width: 62, alignment: .leading)
@@ -323,13 +323,13 @@ struct ShareView: View {
     }
 
     private func resultView(_ link: OwnedShareLink) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                IconTile(systemName: "checkmark", tint: AppTheme.good, size: 38)
+        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "checkmark", tint: AppTheme.good, size: DesignSize.headerTile)
                 Text(L10n.t("已创建分享链接", "Share link created"))
                     .font(.headline)
             }
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: DesignSpacing.medium) {
                 Text(link.title.isEmpty ? model.name : link.title)
                     .font(.title3.weight(.semibold))
                     .lineLimit(1)
@@ -338,7 +338,7 @@ struct ShareView: View {
                     .font(.callout)
                     .textSelection(.enabled)
                     .lineLimit(2)
-                HStack(spacing: 6) {
+                HStack(spacing: DesignSpacing.compact) {
                     if let expires = link.expiresDate {
                         ResultPill(systemName: "calendar", text: L10n.t("到期 ", "Expires ") + Fmt.date(expires))
                     } else {
@@ -352,11 +352,11 @@ struct ShareView: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(DesignSpacing.wide)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .nativeGlassCard(cornerRadius: 16)
+            .nativeGlassCard(cornerRadius: DesignRadius.card)
 
-            HStack(spacing: 8) {
+            HStack(spacing: DesignSpacing.base) {
                 Button(model.copied ? L10n.t("已复制", "Copied") : L10n.t("复制链接", "Copy Link")) {
                     model.copyLink()
                 }
@@ -381,7 +381,7 @@ private struct ResultPill: View {
     let text: String
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: DesignSpacing.tight) {
             Image(systemName: systemName)
                 .font(.caption2)
             Text(text)
@@ -389,8 +389,8 @@ private struct ResultPill: View {
                 .lineLimit(1)
         }
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.06), in: Capsule())
+        .padding(.horizontal, DesignSpacing.base)
+        .padding(.vertical, DesignSpacing.tight)
+        .background(DesignPalette.fill, in: Capsule())
     }
 }

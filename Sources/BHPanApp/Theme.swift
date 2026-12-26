@@ -37,7 +37,7 @@ struct AppBackdrop: View {
 }
 
 struct AppIconMark: View {
-    var size: CGFloat = 34
+    var size: CGFloat = DesignSize.headerTile
 
     var body: some View {
         Group {
@@ -95,10 +95,10 @@ struct PageHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: DesignSpacing.medium) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                 Text(title)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(DesignFont.pageTitle)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.callout)
@@ -107,7 +107,7 @@ struct PageHeader<Trailing: View>: View {
                         .truncationMode(.middle)
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: DesignSpacing.base)
             trailing()
         }
     }
@@ -127,8 +127,8 @@ struct CountBadge: View {
             .font(.caption.weight(.medium))
             .monospacedDigit()
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.horizontal, DesignSpacing.base)
+            .padding(.vertical, DesignSpacing.tight)
             .nativeGlassPill()
     }
 }
@@ -138,17 +138,17 @@ struct StatusPill: View {
     var color: Color = AppTheme.good
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: DesignSpacing.compact) {
             Circle()
                 .fill(color)
-                .frame(width: 6, height: 6)
+                .frame(width: DesignSize.statusDot, height: DesignSize.statusDot)
             Text(text)
                 .font(.caption.weight(.medium))
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.12), in: Capsule())
+        .padding(.horizontal, DesignSpacing.base)
+        .padding(.vertical, DesignSpacing.tight)
+        .background(DesignPalette.tint(color), in: Capsule())
     }
 }
 
@@ -156,14 +156,14 @@ struct LoadingState: View {
     let title: String
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: DesignSpacing.base) {
             ProgressView()
                 .controlSize(.small)
             Text(title)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 30)
+        .padding(.vertical, DesignSpacing.section)
     }
 }
 
@@ -172,9 +172,9 @@ struct EmptyState: View {
     let title: String
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: DesignSpacing.base) {
             Image(systemName: systemName)
-                .font(.system(size: 24, weight: .regular))
+                .font(.system(size: DesignSize.emptyGlyph, weight: .regular))
                 .foregroundStyle(.tertiary)
             Text(title)
                 .font(.callout)
@@ -183,8 +183,8 @@ struct EmptyState: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 30)
-        .padding(.horizontal, 16)
+        .padding(.vertical, DesignSpacing.section)
+        .padding(.horizontal, DesignSpacing.wide)
     }
 }
 
@@ -193,7 +193,7 @@ struct StatTile: View {
     let value: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DesignSpacing.tight) {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -204,12 +204,12 @@ struct StatTile: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, DesignSpacing.medium)
+        .padding(.vertical, DesignSpacing.base)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .stroke(Color.primary.opacity(0.06), lineWidth: 1))
+        .background(DesignPalette.fill, in: RoundedRectangle(cornerRadius: DesignRadius.inset, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: DesignRadius.inset, style: .continuous)
+            .stroke(DesignPalette.hairline, lineWidth: 1))
     }
 }
 
@@ -218,10 +218,10 @@ struct InfoRow: View {
     let value: String
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.medium) {
             Text(title)
                 .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
+            Spacer(minLength: DesignSpacing.base)
             Text(value)
                 .monospacedDigit()
                 .multilineTextAlignment(.trailing)
@@ -238,7 +238,7 @@ struct QuotaBar: View {
             let clamped = min(max(fraction, 0), 1)
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.primary.opacity(0.08))
+                    .fill(DesignPalette.hairline)
                 Capsule()
                     .fill(LinearGradient(colors: [AppTheme.brandDeep, AppTheme.brandBright],
                                          startPoint: .leading, endPoint: .trailing))
@@ -257,11 +257,11 @@ struct StatusLine: View {
     var isError: Bool = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.compact) {
             Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? Color.red : AppTheme.good)
+                .foregroundStyle(isError ? DesignPalette.danger : AppTheme.good)
             Text(text)
-                .foregroundStyle(isError ? Color.red : Color.secondary)
+                .foregroundStyle(isError ? DesignPalette.danger : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.callout)
