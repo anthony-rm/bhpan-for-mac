@@ -2,6 +2,12 @@
 
 Notable changes to bhpan-for-mac, newest first. Versions are SemVer; every release also has notes on GitHub Releases.
 
+## [0.11.1] - 2026-12-26
+
+### Fixed
+
+- **Liquid Glass controls:** removed the `swift(>=6.2)` guard that kept the glass button/card/pill styles out of the build on macOS 26; buttons now use capsule shapes and prominent actions use `.glass(.regular.tint(…))` on 26.1+ (where `.glassProminent` drops the capsule border). Shared with Keepers/Shrinkers.
+
 ## [0.11.0] - 2026-12-24
 
 ### Performance

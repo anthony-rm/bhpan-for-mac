@@ -14,7 +14,7 @@ An unofficial, free, open-source macOS client for Beihang University's 北航云
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 ![Tests: 106](https://img.shields.io/badge/tests-106%20passing-brightgreen)
 
-Status: app version 0.11.0 (beta). Interface languages: 简体中文, English.
+Status: app version 0.11.1 (beta). Interface languages: 简体中文, English.
 
 ## Why bhpan-for-mac?
 
