@@ -29,6 +29,10 @@ final class AppModel: ObservableObject {
     @Published var loginPassword = ""
     @Published var loginBusy = false
     @Published var loginMessage: String?
+    @Published var finderCheckRunning = false
+    @Published var finderCheckMessage: String?
+    @Published var finderBannerDismissed = false
+    @Published var uploadTestResult: DiagnosticResult?
     @Published var shareLinks: [ShareLink] = []
     @Published var linkInput = ""
     @Published var linkPasswordInput = ""
@@ -109,6 +113,7 @@ final class AppModel: ObservableObject {
     private var sessionRefreshFailed = false
     private var flashTask: Task<Void, Never>?
     private var uploadQueueTask: Task<Void, Never>?
+    private var loginTask: Task<Void, Never>?
     private var pauseFlags: [UUID: UploadPauseFlag] = [:]
     private var pausedQueueIDs: Set<UUID> = []
     private var cancelledQueueIDs: Set<UUID> = []
@@ -155,9 +160,21 @@ final class AppModel: ObservableObject {
         self.pins = pinStore.load()
         self.notifiedTransfers = Set(ActivityStore(paths: paths).snapshot().recent.map(\.id))
         L10n.apply(config.language)
-        self.domainEnabled = FinderLocation.isEnabled()
+        let domainReady = FinderLocation.isEnabled()
+        self.domainEnabled = domainReady
         self.sidebarCloudStorageVisible = FinderLocation.cloudStorageSidebarEnabled()
         self.sessionExpired = session?.needsSignIn() ?? false
+        self.loginAccount = config.lastAccount ?? ""
+        let storedStep = config.onboardingStep
+        if session == nil {
+            self.onboardingStep = storedStep == 1 ? 1 : 0
+        } else if storedStep == 2 {
+            self.onboardingStep = domainReady ? 3 : 2
+        } else if storedStep == 1 {
+            self.onboardingStep = 2
+        } else {
+            self.onboardingStep = storedStep
+        }
         self.statusText = session == nil ? L10n.t("未登录", "Signed out") : L10n.t("准备就绪", "Ready")
     }
 
@@ -165,8 +182,11 @@ final class AppModel: ObservableObject {
         startMonitoring()
         if session != nil {
             Task { await bootstrapLoggedIn() }
+            if config.onboardingStep == 2 {
+                onNeedsLogin?()
+            }
         } else {
-            onboardingStep = 0
+            onboardingStep = config.onboardingStep == 1 ? 1 : 0
             onNeedsLogin?()
         }
     }
@@ -366,14 +386,23 @@ final class AppModel: ObservableObject {
         let totalBytes = ended.reduce(Int64(0)) { $0 + max($1.size, 0) }
         let longest = ended.map { ($0.endedAt ?? $0.startedAt) - $0.startedAt }.max() ?? 0
         guard !failures.isEmpty || totalBytes >= 4 * 1024 * 1024 || longest >= 3 else { return }
-        let noun = ended.first?.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
         let okCount = ended.count - failures.count
+        let isDownload = ended.first?.kind == .download
         let title: String
         if failures.isEmpty {
-            title = L10n.t("\(noun)完成 \(ended.count) 项", "\(ended.count) \(noun)s complete")
+            title = isDownload
+                ? L10n.t("下载完成 \(ended.count) 项", "\(ended.count) downloads complete",
+                         "\(ended.count) téléchargements terminés")
+                : L10n.t("上传完成 \(ended.count) 项", "\(ended.count) uploads complete",
+                         "\(ended.count) envois terminés")
+        } else if isDownload {
+            title = L10n.t("下载完成 \(okCount) 项，失败 \(failures.count) 项",
+                           "\(okCount) downloads complete, \(failures.count) failed",
+                           "\(okCount) téléchargements terminés, \(failures.count) échoués")
         } else {
-            title = L10n.t("\(noun)完成 \(okCount) 项，失败 \(failures.count) 项",
-                           "\(okCount) \(noun)s complete, \(failures.count) failed")
+            title = L10n.t("上传完成 \(okCount) 项，失败 \(failures.count) 项",
+                           "\(okCount) uploads complete, \(failures.count) failed",
+                           "\(okCount) envois terminés, \(failures.count) échoués")
         }
         var body = totalBytes > 0 ? Fmt.bytes(totalBytes) : ""
         if let first = failures.first {
@@ -384,8 +413,12 @@ final class AppModel: ObservableObject {
     }
     private static func postTransferNotification(_ record: TransferRecord) {
         let ok = record.ok == true
-        let noun = record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
-        let title = ok ? L10n.t("\(noun)完成", "\(noun) complete") : L10n.t("\(noun)失败", "\(noun) failed")
+        let noun = record.kind == .download
+            ? L10n.t("下载", "Download", "Téléchargement")
+            : L10n.t("上传", "Upload", "Envoi")
+        let title = ok
+            ? L10n.t("\(noun)完成", "\(noun) complete", "\(noun) terminé")
+            : L10n.t("\(noun)失败", "\(noun) failed", "\(noun) échoué")
         var body = record.name
         if ok {
             if record.size > 0 { body += " · \(Fmt.bytes(record.size))" }
@@ -502,12 +535,19 @@ final class AppModel: ObservableObject {
         guard !account.isEmpty, !loginPassword.isEmpty, !loginBusy else { return }
         loginBusy = true
         loginMessage = nil
-        defer { loginBusy = false }
+        defer {
+            loginBusy = false
+            loginTask = nil
+        }
         do {
             try await passwordLogin(account: account, password: loginPassword)
             loginPassword = ""
+            config.lastAccount = account
+            try? configStore.save(config)
+        } catch is CancellationError {
+            loginMessage = nil
         } catch {
-            loginMessage = error.localizedDescription
+            loginMessage = friendlyLoginError(error)
         }
     }
 
@@ -515,12 +555,45 @@ final class AppModel: ObservableObject {
         guard !loginBusy else { return }
         loginBusy = true
         loginMessage = nil
-        defer { loginBusy = false }
+        defer {
+            loginBusy = false
+            loginTask = nil
+        }
         do {
             try await browserLogin()
+        } catch is CancellationError {
+            loginMessage = nil
         } catch {
-            loginMessage = error.localizedDescription
+            loginMessage = friendlyLoginError(error)
         }
+    }
+
+    func startBrowserLogin() {
+        guard !loginBusy else { return }
+        loginTask?.cancel()
+        loginTask = Task { [weak self] in await self?.submitBrowserLogin() }
+    }
+
+    func startPasswordLogin() {
+        guard !loginBusy else { return }
+        loginTask?.cancel()
+        loginTask = Task { [weak self] in await self?.submitPasswordLogin() }
+    }
+
+    func cancelLogin() {
+        loginTask?.cancel()
+        loginTask = nil
+        loginBusy = false
+        loginMessage = nil
+    }
+
+    private func friendlyLoginError(_ error: Error) -> String {
+        if let urlError = error as? URLError, urlError.code != .cancelled {
+            return L10n.t("无法连接网络，请检查网络后重试。",
+                          "Could not reach the network — check your connection and try again.",
+                          "Impossible de joindre le réseau — vérifiez votre connexion et réessayez.")
+        }
+        return error.localizedDescription
     }
 
     func browserLogin() async throws {
@@ -544,7 +617,13 @@ final class AppModel: ObservableObject {
         expiryNotifiedFor = nil
         refreshSessionExpiryState()
         await bootstrapLoggedIn()
-        if onboardingStep == 1 { onboardingStep = 2 }
+        setOnboardingStep(domainEnabled ? 3 : 2)
+    }
+
+    func setOnboardingStep(_ step: Int) {
+        onboardingStep = step
+        config.onboardingStep = step
+        try? configStore.save(config)
     }
 
     func logout() {
@@ -577,7 +656,7 @@ final class AppModel: ObservableObject {
             Task { await FinderLocation.remove(); await MainActor.run { self.refreshDomainStatus() } }
         }
         updateStatus(L10n.t("未登录", "Signed out"))
-        onboardingStep = 0
+        setOnboardingStep(0)
         onNeedsLogin?()
     }
 
@@ -681,7 +760,54 @@ final class AppModel: ObservableObject {
     func finishOnboarding() {
         refreshDomainStatus()
         onboardingStep = 0
+        config.onboardingStep = 3
+        try? configStore.save(config)
         onOnboardingFinished?()
+    }
+
+    /// Skips the Finder step without blocking the app; a banner in Overview keeps
+    /// offering the assistant until the extension is enabled.
+    func deferFinderSetup() {
+        onboardingStep = 0
+        config.onboardingStep = 3
+        try? configStore.save(config)
+        finderBannerDismissed = false
+        onOnboardingFinished?()
+        onStatusChange?()
+    }
+
+    func relaunchOnboarding() {
+        let step: Int
+        if session == nil {
+            step = 0
+        } else if !domainEnabled {
+            step = 2
+        } else {
+            step = 3
+        }
+        setOnboardingStep(step)
+        onNeedsLogin?()
+    }
+
+    func relaunchFinderSetup() {
+        finderBannerDismissed = false
+        setOnboardingStep(2)
+        onNeedsLogin?()
+    }
+
+    func verifyFinderEnabled() {
+        guard !finderCheckRunning else { return }
+        finderCheckRunning = true
+        finderCheckMessage = nil
+        Task {
+            defer { finderCheckRunning = false }
+            await refreshEnabledState()
+            if !domainEnabled {
+                finderCheckMessage = L10n.t("仍显示为未启用。请确认已打开 bhpan 的开关，再试一次。",
+                                             "Still off. Make sure the bhpan switch is on, then try again.",
+                                             "Toujours désactivé. Vérifiez que l’interrupteur bhpan est activé, puis réessayez.")
+            }
+        }
     }
 
     // MARK: - Shared links
@@ -772,7 +898,7 @@ final class AppModel: ObservableObject {
             }
             _ = try await ShareLinkImporter.importLink(link, linkClient: shareLinkClient, api: api,
                                                        intoParent: personal.id, name: link.title)
-            linkMessage = L10n.t("已保存到「\(personal.name)」", "Saved to \(personal.name)")
+            linkMessage = L10n.t("已保存到「\(personal.name)」", "Saved to \(personal.name)", "Enregistré dans « \(personal.name) »")
             FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
         } catch {
             linkMessage = error.localizedDescription
@@ -1047,7 +1173,7 @@ final class AppModel: ObservableObject {
             }
             if removed { evicted += 1 }
         }
-        cacheClearMessage = L10n.t("已清理 \(evicted) 个本地副本", "Removed \(evicted) local copies")
+        cacheClearMessage = L10n.t("已清理 \(evicted) 个本地副本", "Removed \(evicted) local copies", "\(evicted) copies locales supprimées")
         await refreshCacheStats()
     }
 
@@ -1466,7 +1592,7 @@ final class AppModel: ObservableObject {
             await metadataIndex.save()
             if !record.parentId.isEmpty { FinderLocation.signalChange(extra: [record.parentId]) }
             await refreshOfflineStats()
-            conflictMessage = L10n.t("已删除副本 \(record.name)", "Deleted copy \(record.name)")
+            conflictMessage = L10n.t("已删除副本 \(record.name)", "Deleted copy \(record.name)", "Copie \(record.name) supprimée")
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             conflictMessage = message
@@ -1485,7 +1611,7 @@ final class AppModel: ObservableObject {
         await metadataIndex.reloadIfChanged()
         let siblings = await metadataIndex.children(of: record.parentId)
         guard let original = siblings.first(where: { $0.name == originalName && !$0.isDir }) else {
-            conflictMessage = L10n.t("未找到原文件 \(originalName)", "Original file \(originalName) not found")
+            conflictMessage = L10n.t("未找到原文件 \(originalName)", "Original file \(originalName) not found", "Fichier original introuvable : \(originalName)")
             return
         }
         let fm = FileManager.default
@@ -1528,7 +1654,7 @@ final class AppModel: ObservableObject {
             await metadataIndex.save()
             if !record.parentId.isEmpty { FinderLocation.signalChange(extra: [record.parentId]) }
             await refreshOfflineStats()
-            conflictMessage = L10n.t("已用副本替换 \(originalName)", "Replaced \(originalName) with the copy")
+            conflictMessage = L10n.t("已用副本替换 \(originalName)", "Replaced \(originalName) with the copy", "\(originalName) remplacé par la copie")
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             store.end(upload, ok: false, error: message)
@@ -1611,12 +1737,17 @@ final class AppModel: ObservableObject {
                     cleanup = " · " + L10n.t("清理失败", "cleanup failed")
                 }
                 try? fm.removeItem(at: tmp)
-                appendDiagnostic(title: L10n.t("上传 1 MB", "1 MB upload"), ok: true,
-                                 detail: String(format: "%.1f s", elapsed) + " · " + Fmt.bytes(Int64(payload.count)) + cleanup)
+                let result = DiagnosticResult(title: L10n.t("上传 1 MB", "1 MB upload", "Envoi de 1 Mo"), ok: true,
+                                              detail: String(format: "%.1f s", elapsed) + " · " + Fmt.bytes(Int64(payload.count)) + cleanup)
+                uploadTestResult = result
+                appendDiagnostic(title: result.title, ok: true, detail: result.detail)
             } catch {
                 try? fm.removeItem(at: tmp)
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                appendDiagnostic(title: L10n.t("上传 1 MB", "1 MB upload"), ok: false, detail: message)
+                let result = DiagnosticResult(title: L10n.t("上传 1 MB", "1 MB upload", "Envoi de 1 Mo"), ok: false,
+                                              detail: message)
+                uploadTestResult = result
+                appendDiagnostic(title: result.title, ok: false, detail: result.detail)
                 recordAPIError(error)
             }
         }
@@ -1661,7 +1792,7 @@ final class AppModel: ObservableObject {
                     store.progress(transfer, done: done, total: total)
                 })
                 store.end(transfer, ok: true, docid: result.docid)
-                updateStatus(L10n.t("已下载 \(result.name)", "Downloaded \(result.name)"))
+                updateStatus(L10n.t("已下载 \(result.name)", "Downloaded \(result.name)", "\(result.name) téléchargé"))
             } catch {
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 store.end(transfer, ok: false, error: message)
@@ -1683,7 +1814,7 @@ final class AppModel: ObservableObject {
         await metadataIndex.reloadIfChanged()
         await refreshOfflineStats()
         lastCheckedAt = Date()
-        lastRefreshMessage = L10n.t("已检查 · \(Fmt.clock(lastCheckedAt))", "Checked · \(Fmt.clock(lastCheckedAt))")
+        lastRefreshMessage = L10n.t("已检查 · \(Fmt.clock(lastCheckedAt))", "Checked · \(Fmt.clock(lastCheckedAt))", "Vérifié · \(Fmt.clock(lastCheckedAt))")
     }
 
     func refreshEverythingNowTask() {
@@ -1772,7 +1903,7 @@ final class AppModel: ObservableObject {
             diagnosticsMessage = L10n.t("已保存", "Saved")
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } catch {
-            diagnosticsMessage = L10n.t("导出失败: \(error.localizedDescription)", "Export failed: \(error.localizedDescription)")
+            diagnosticsMessage = L10n.t("导出失败: \(error.localizedDescription)", "Export failed: \(error.localizedDescription)", "Échec de l’export : \(error.localizedDescription)")
         }
     }
 
@@ -1904,10 +2035,10 @@ final class AppModel: ObservableObject {
             lastError = nil
             let formatter = DateFormatter()
             formatter.dateFormat = "HH:mm"
-            updateStatus(L10n.t("已同步 \(formatter.string(from: Date()))", "Synced \(formatter.string(from: Date()))"))
+            updateStatus(L10n.t("已同步 \(formatter.string(from: Date()))", "Synced \(formatter.string(from: Date()))", "Synchronisé \(formatter.string(from: Date()))"))
         } else {
             lastError = cycleErrors.first
-            updateStatus(L10n.t("同步出错: \(cycleErrors.count)", "Sync errors: \(cycleErrors.count)"))
+            updateStatus(L10n.t("同步出错: \(cycleErrors.count)", "Sync errors: \(cycleErrors.count)", "Erreurs de synchronisation : \(cycleErrors.count)"))
         }
     }
 }

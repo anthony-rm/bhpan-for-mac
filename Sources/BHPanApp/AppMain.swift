@@ -95,13 +95,29 @@ enum BHPanAppMain {
                 model.settingsSection = section
                 probe("settings-\(section.rawValue)", SettingsView(model: model), CGSize(width: 960, height: 680))
             }
-            for step in 0...2 {
+            for step in 0...3 {
                 model.onboardingStep = step
-                probe("onboarding-\(step)", OnboardingView(model: model), CGSize(width: 620, height: 540))
+                if step == 3 { model.uploadTestResult = DiagnosticResult(title: "Envoi de 1 Mo", ok: true, detail: "0.4 s · 1 MB") }
+                probe("onboarding-\(step)", OnboardingView(model: model), CGSize(width: 620, height: 560))
             }
+            model.domainEnabled = true
+            model.sidebarCloudStorageVisible = false
+            model.onboardingStep = 2
+            probe("onboarding-finder-enabled", OnboardingView(model: model), CGSize(width: 620, height: 560))
+            model.domainEnabled = false
+            model.sidebarCloudStorageVisible = true
             model.onboardingStep = 1
             model.showPasswordLogin = true
-            probe("onboarding-password", OnboardingView(model: model), CGSize(width: 620, height: 540))
+            probe("onboarding-password", OnboardingView(model: model), CGSize(width: 620, height: 560))
+            model.setLanguage("fr")
+            model.showPasswordLogin = false
+            model.onboardingStep = 0
+            probe("onboarding-0-fr", OnboardingView(model: model), CGSize(width: 620, height: 560))
+            model.onboardingStep = 2
+            probe("onboarding-2-fr", OnboardingView(model: model), CGSize(width: 620, height: 560))
+            model.settingsSection = .overview
+            probe("settings-overview-fr", SettingsView(model: model), CGSize(width: 960, height: 680))
+            model.setLanguage("en")
             model.searchQuery = "lecture"
             model.searchResults = [SearchResult(docid: "s1", name: "lecture-01.mp4", isDir: false,
                                                 size: 120_000_000, modified: Date(), parentPath: "gns://lib/Course")]
@@ -131,7 +147,7 @@ enum BHPanAppMain {
             probe("versions-list", VersionsView(model: revisions), CGSize(width: 620, height: 480))
             let handlers = MenuHandlers(openFinder: {}, openSearch: {}, upload: {}, refreshFinder: {},
                                         openSettings: {}, openExtensions: {}, showLogin: {}, quit: {})
-            probe("menu-popover", MenuContentView(model: model, handlers: handlers), CGSize(width: 320, height: 460))
+            probe("menu-popover", MenuContentView(model: model, handlers: handlers), CGSize(width: 320, height: 480))
             return
         }
         if CommandLine.arguments.contains("--probe-menu") {

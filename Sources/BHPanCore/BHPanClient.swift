@@ -436,7 +436,7 @@ public actor BHPanClient: RemoteAPI {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let detail = String(decoding: responseData.prefix(160), as: UTF8.self)
             let failure = APIError(status: status, code: nil,
-                                   message: L10n.t("上传内容失败: \(detail)", "Upload failed: \(detail)"))
+                                   message: L10n.t("上传内容失败: \(detail)", "Upload failed: \(detail)", "Échec de l’envoi : \(detail)"))
             lastFailure = failure
             if status == 401 || status == 403 || status == 408 || status == 429 || status >= 500 || status == 0 {
                 if attempt < 3 {
@@ -496,7 +496,8 @@ public actor BHPanClient: RemoteAPI {
         guard descriptor >= 0 else {
             throw APIError(status: 0, code: nil,
                            message: L10n.t("无法读取本地文件：\(fileURL.lastPathComponent)",
-                                            "Could not read the local file: \(fileURL.lastPathComponent)"))
+                                            "Could not read the local file: \(fileURL.lastPathComponent)",
+                                            "Impossible de lire le fichier local : \(fileURL.lastPathComponent)"))
         }
         defer { close(descriptor) }
         let uploadSession = makeUploadSession()
@@ -590,7 +591,7 @@ public actor BHPanClient: RemoteAPI {
                 }
                 guard let finalizeHTTP = finalizeResponse as? HTTPURLResponse, (200..<300).contains(finalizeHTTP.statusCode) else {
                     let status = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
-                    throw APIError(status: status, code: nil, message: L10n.t("完成上传失败: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))", "Could not finish the upload: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))"))
+                    throw APIError(status: status, code: nil, message: L10n.t("完成上传失败: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))", "Could not finish the upload: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))", "Impossible de terminer l’envoi : \(String(decoding: finalizeData.prefix(160), as: UTF8.self))"))
                 }
                 if let isCancelled, await isCancelled() { throw CancellationError() }
                 _ = try await send("POST", "/file/osendupload", body: ["docid": state.docid, "rev": state.rev])
@@ -722,7 +723,7 @@ public actor BHPanClient: RemoteAPI {
                     }
                 }
                 let detail = String(decoding: responseData.prefix(160), as: UTF8.self)
-                let base = L10n.t("上传分片失败 (HTTP \(status))", "Part upload failed (HTTP \(status))")
+                let base = L10n.t("上传分片失败 (HTTP \(status))", "Part upload failed (HTTP \(status))", "Échec de l’envoi du fragment (HTTP \(status))")
                 throw APIError(status: status, code: nil, message: detail.isEmpty ? base : base + ": " + detail)
             } catch is CancellationError {
                 throw CancellationError()
@@ -865,13 +866,13 @@ public actor BHPanClient: RemoteAPI {
                     lastError = APIError(status: 0, code: nil, message: L10n.t("无效响应", "Invalid response"))
                 case .httpStatus(let status) where status == 416:
                     try? fm.removeItem(at: partial)
-                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))")
+                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))", "Échec du téléchargement (HTTP \(status))")
                     lastError = APIError(status: status, code: nil, message: message)
                 case .httpStatus(let status) where status >= 500 || status == 408 || status == 429:
-                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))")
+                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))", "Échec du téléchargement (HTTP \(status))")
                     lastError = APIError(status: status, code: nil, message: message)
                 case .httpStatus(let status):
-                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))")
+                    let message = L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))", "Échec du téléchargement (HTTP \(status))")
                     throw APIError(status: status, code: nil, message: message)
                 }
             } catch let error as URLError where BHPanClient.isTransient(error) {
@@ -921,19 +922,23 @@ public actor BHPanClient: RemoteAPI {
         } catch let error as OAuthTokenRequestError where error.isAuthRejection {
             throw APIError(status: 401, code: nil,
                            message: L10n.t("登录已过期，请重新登录（\(error.localizedDescription)）",
-                                            "Session expired — sign in again (\(error.localizedDescription))"))
+                                            "Session expired — sign in again (\(error.localizedDescription))",
+                                            "Session expirée — reconnectez-vous (\(error.localizedDescription))"))
         } catch let error as OAuthTokenRequestError {
             throw APIError(status: error.status, code: nil,
                            message: L10n.t("云盘服务暂时不可用 (HTTP \(error.status))，请稍后重试",
-                                            "The drive service is temporarily unavailable (HTTP \(error.status)) — try again later"))
+                                            "The drive service is temporarily unavailable (HTTP \(error.status)) — try again later",
+                                            "Le service cloud est temporairement indisponible (HTTP \(error.status)) — réessayez plus tard"))
         } catch let error as URLError {
             throw APIError(status: 0, code: nil,
                            message: L10n.t("无法连接云盘，请稍后重试（\(error.localizedDescription)）",
-                                            "Could not reach the drive — try again later (\(error.localizedDescription))"))
+                                            "Could not reach the drive — try again later (\(error.localizedDescription))",
+                                            "Impossible de joindre le cloud — réessayez plus tard (\(error.localizedDescription))"))
         } catch {
             throw APIError(status: 0, code: nil,
                            message: L10n.t("无法刷新登录令牌，请稍后重试（\(error.localizedDescription)）",
-                                            "Could not refresh the sign-in token — try again later (\(error.localizedDescription))"))
+                                            "Could not refresh the sign-in token — try again later (\(error.localizedDescription))",
+                                            "Impossible de renouveler le jeton de connexion — réessayez plus tard (\(error.localizedDescription))"))
         }
     }
 

@@ -348,7 +348,9 @@ struct ShareView: View {
                         ResultPill(systemName: "lock.fill", text: L10n.t("提取码：", "Code: ") + code)
                     }
                     if let limit = link.limitedTimes, limit > 0 {
-                        ResultPill(systemName: "number", text: L10n.t("限 \(limit) 次访问", "Limited to \(limit) visits"))
+                        ResultPill(systemName: "number",
+                                   text: L10n.t("限 \(limit) 次访问", "Limited to \(limit) visits",
+                                                "Limité à \(limit) visites"))
                     }
                 }
             }

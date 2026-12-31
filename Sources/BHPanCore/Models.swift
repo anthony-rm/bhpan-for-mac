@@ -143,11 +143,14 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var completionSound: Bool
     /// Library chosen as the upload destination; nil means the personal library.
     public var uploadLibraryID: String?
+    /// Last onboarding step reached, so the assistant resumes where it stopped.
+    public var onboardingStep: Int
+    public var lastAccount: String?
 
     public init(localRoot: String = AppConfig.defaultLocalRoot,
                 syncIntervalSeconds: Double = 60, mirrorEnabled: Bool = false, language: String = "system",
                 hotkey: String = AppConfig.defaultHotkey, completionSound: Bool = false,
-                uploadLibraryID: String? = nil) {
+                uploadLibraryID: String? = nil, onboardingStep: Int = 0, lastAccount: String? = nil) {
         self.localRoot = localRoot
         self.syncIntervalSeconds = syncIntervalSeconds
         self.mirrorEnabled = mirrorEnabled
@@ -155,6 +158,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.hotkey = hotkey
         self.completionSound = completionSound
         self.uploadLibraryID = uploadLibraryID
+        self.onboardingStep = onboardingStep
+        self.lastAccount = lastAccount
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +171,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.hotkey = try c.decodeIfPresent(String.self, forKey: .hotkey) ?? AppConfig.defaultHotkey
         self.completionSound = try c.decodeIfPresent(Bool.self, forKey: .completionSound) ?? false
         self.uploadLibraryID = try c.decodeIfPresent(String.self, forKey: .uploadLibraryID)
+        self.onboardingStep = try c.decodeIfPresent(Int.self, forKey: .onboardingStep) ?? 0
+        self.lastAccount = try c.decodeIfPresent(String.self, forKey: .lastAccount)
     }
 
     public var expandedLocalRoot: String {

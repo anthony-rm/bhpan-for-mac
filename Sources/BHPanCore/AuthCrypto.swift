@@ -10,7 +10,7 @@ public enum AuthCrypto {
         public var errorDescription: String? {
             switch self {
             case .invalidKey: return L10n.t("登录公钥解析失败", "Could not parse the sign-in public key")
-            case .encryptFailed(let m): return L10n.t("密码加密失败: \(m)", "Could not encrypt the password: \(m)")
+            case .encryptFailed(let m): return L10n.t("密码加密失败: \(m)", "Could not encrypt the password: \(m)", "Impossible de chiffrer le mot de passe : \(m)")
             }
         }
     }

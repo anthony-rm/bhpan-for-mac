@@ -322,7 +322,7 @@ public actor ShareLinkClient {
         }
         guard let httpResponse = urlResponse as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
             let status = (urlResponse as? HTTPURLResponse)?.statusCode ?? 0
-            throw ShareLinkError.api(L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))"))
+            throw ShareLinkError.api(L10n.t("下载失败 (HTTP \(status))", "Download failed (HTTP \(status))", "Échec du téléchargement (HTTP \(status))"))
         }
         if let isCancelled, await isCancelled() { throw CancellationError() }
         let fm = FileManager.default

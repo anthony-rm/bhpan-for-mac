@@ -76,11 +76,13 @@ struct MenuContentView: View {
     @ViewBuilder private var statusPill: some View {
         if !model.activity.active.isEmpty {
             StatusPill(text: L10n.t("正在传输 \(model.activity.active.count) 项",
-                                    "\(model.activity.active.count) transferring"),
+                                    "\(model.activity.active.count) transferring",
+                                    "\(model.activity.active.count) en cours"),
                        color: AppTheme.brand)
         } else if model.pendingUploadCount > 0 {
             StatusPill(text: L10n.t("\(model.pendingUploadCount) 项等待发送",
-                                    "\(model.pendingUploadCount) waiting"),
+                                    "\(model.pendingUploadCount) waiting",
+                                    "\(model.pendingUploadCount) en attente"),
                        color: AppTheme.warn)
         } else if model.session == nil {
             StatusPill(text: L10n.t("未登录", "Not signed in"), color: AppTheme.warn)
@@ -90,7 +92,8 @@ struct MenuContentView: View {
             StatusPill(text: L10n.t("上次操作失败", "Last action failed"), color: DesignPalette.danger)
         } else {
             StatusPill(text: L10n.t("已是最新 · \(Fmt.clock(model.lastCheckedAt))",
-                                    "Up to date · \(Fmt.clock(model.lastCheckedAt))"),
+                                    "Up to date · \(Fmt.clock(model.lastCheckedAt))",
+                                    "À jour · \(Fmt.clock(model.lastCheckedAt))"),
                        color: AppTheme.good)
         }
     }
@@ -158,7 +161,9 @@ struct MenuContentView: View {
                     }
                 }
                 if active.count > 4 {
-                    Text(L10n.t("…以及其他 \(active.count - 4) 项", "…and \(active.count - 4) more"))
+                    Text(L10n.t("…以及其他 \(active.count - 4) 项",
+                                "…and \(active.count - 4) more",
+                                "…et \(active.count - 4) de plus"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -245,7 +250,9 @@ struct MenuContentView: View {
                     }
                 }
                 if pending.count > 4 {
-                    Text(L10n.t("…以及其他 \(pending.count - 4) 项", "…and \(pending.count - 4) more"))
+                    Text(L10n.t("…以及其他 \(pending.count - 4) 项",
+                                "…and \(pending.count - 4) more",
+                                "…et \(pending.count - 4) de plus"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -401,11 +408,13 @@ struct MenuContentView: View {
     }
 
     private func transferStateText(_ record: TransferRecord) -> String {
-        if record.cancelled == true { return L10n.t("已取消", "Cancelled") }
-        let noun = record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+        if record.cancelled == true { return L10n.t("已取消", "Cancelled", "Annulé") }
+        let noun = record.kind == .download
+            ? L10n.t("下载", "Download", "Téléchargement")
+            : L10n.t("上传", "Upload", "Envoi")
         return record.ok == true
-            ? L10n.t("\(noun)完成", "\(noun) complete")
-            : L10n.t("\(noun)失败", "\(noun) failed")
+            ? L10n.t("\(noun)完成", "\(noun) complete", "\(noun) terminé")
+            : L10n.t("\(noun)失败", "\(noun) failed", "\(noun) échoué")
     }
 
     private func queueIcon(_ state: UploadItemState) -> String {

@@ -11,7 +11,8 @@ struct SearchView: View {
                 PageHeader(title: L10n.t("搜索", "Search")) {
                     if !model.searchResults.isEmpty {
                         CountBadge(text: L10n.t("\(model.searchResults.count) 个结果",
-                                                 "\(model.searchResults.count) results"))
+                                                 "\(model.searchResults.count) results",
+                                                 "\(model.searchResults.count) résultats"))
                     }
                 }
                 HStack(spacing: DesignSpacing.base) {

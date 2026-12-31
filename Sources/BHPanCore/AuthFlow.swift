@@ -31,8 +31,8 @@ public enum AuthFlow {
         let state = OAuthClient.randomState()
         let url = oauth.authorizedURL(clientId: client.clientId, redirectURI: redirect, state: state)
         openBrowser?(url)
-        let callback = try await Task.detached { try listener.wait(timeout: 300) }.value
-        if let error = callback.error { throw OAuthError(L10n.t("登录失败: \(error)", "Sign-in failed: \(error)")) }
+        let callback = try await listener.waitCancellable(timeout: 300)
+        if let error = callback.error { throw OAuthError(L10n.t("登录失败: \(error)", "Sign-in failed: \(error)", "Échec de la connexion : \(error)")) }
         guard let code = callback.code else { throw OAuthError(L10n.t("未收到授权码", "No authorization code received")) }
         if let returnedState = callback.state, returnedState != state { throw OAuthError(L10n.t("state 不匹配", "state mismatch")) }
         let payload = try await oauth.exchangeCode(code: code, redirectURI: redirect, clientId: client.clientId, clientSecret: client.clientSecret)

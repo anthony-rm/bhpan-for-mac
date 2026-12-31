@@ -175,13 +175,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         statusItem.button?.image?.isTemplate = true
         var tooltip = "bhpan — \(model.statusText)"
         if !active.isEmpty {
-            tooltip += " · " + L10n.t("\(active.count) 项传输", "\(active.count) transfers")
+            tooltip += " · " + L10n.t("\(active.count) 项传输", "\(active.count) transfers", "\(active.count) transferts")
             if let progress { tooltip += " · \(Fmt.percent(progress))" }
         } else if let flash = model.flashTransfer {
-            let noun = flash.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+            let noun = flash.kind == .download
+                ? L10n.t("下载", "Download", "Téléchargement")
+                : L10n.t("上传", "Upload", "Envoi")
             let state = flash.ok == true
-                ? L10n.t("\(noun)完成", "\(noun) complete")
-                : L10n.t("\(noun)失败", "\(noun) failed")
+                ? L10n.t("\(noun)完成", "\(noun) complete", "\(noun) terminé")
+                : L10n.t("\(noun)失败", "\(noun) failed", "\(noun) échoué")
             tooltip += " · \(state) \(flash.name)"
         }
         statusItem.button?.toolTip = tooltip
@@ -314,7 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @objc private func showLogin() {
-        model.onboardingStep = 1
+        model.setOnboardingStep(1)
         showOnboarding()
     }
 
@@ -337,7 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func showOnboarding() {
         if onboardingWindow == nil {
             let window = makeWindow(title: "bhpan",
-                                    size: NSSize(width: 620, height: 540),
+                                    size: NSSize(width: 620, height: 560),
                                     resizable: false)
             window.contentView = NSHostingView(rootView: OnboardingView(model: model))
             onboardingWindow = window

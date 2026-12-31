@@ -128,10 +128,12 @@ struct SettingsView: View {
         let original = PathRules.originalName(fromConflict: action.record.name) ?? action.record.name
         if action.kind == .replaceOriginal {
             return L10n.t("副本 \(action.record.name) 的内容将覆盖云端的 \(original)，随后副本会被删除。",
-                          "The copy \(action.record.name) will overwrite \(original) on the drive, then the copy will be deleted.")
+                          "The copy \(action.record.name) will overwrite \(original) on the drive, then the copy will be deleted.",
+                          "La copie \(action.record.name) va écraser \(original) sur le cloud, puis la copie sera supprimée.")
         }
         return L10n.t("云端副本 \(action.record.name) 将被删除，原文件 \(original) 保持不变。",
-                      "The drive copy \(action.record.name) will be deleted; \(original) stays unchanged.")
+                      "The drive copy \(action.record.name) will be deleted; \(original) stays unchanged.",
+                      "La copie cloud \(action.record.name) sera supprimée ; \(original) reste inchangé.")
     }
 
     // MARK: - Sidebar
@@ -243,7 +245,9 @@ struct SettingsView: View {
             }
         case .transfers:
             if !model.activity.active.isEmpty {
-                StatusPill(text: L10n.t("正在传输 \(model.activity.active.count) 项", "\(model.activity.active.count) transferring"),
+                StatusPill(text: L10n.t("正在传输 \(model.activity.active.count) 项",
+                                        "\(model.activity.active.count) transferring",
+                                        "\(model.activity.active.count) en cours"),
                            color: AppTheme.brand)
             } else if model.session != nil {
                 StatusPill(text: L10n.t("已是最新", "Up to date"), color: AppTheme.good)
@@ -287,10 +291,38 @@ struct SettingsView: View {
 
     private var overviewContent: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+            if model.session != nil && !model.domainEnabled && !model.finderBannerDismissed {
+                finderSetupBanner
+            }
             accountCard
             finderCard
             storageCard
         }
+    }
+
+    private var finderSetupBanner: some View {
+        HStack(spacing: DesignSpacing.base) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(AppTheme.warn)
+            Text(L10n.t("访达中尚未显示北航云盘。",
+                        "bhpan is not showing in Finder yet.",
+                        "bhpan n’apparaît pas encore dans le Finder."))
+                .font(.callout)
+            Spacer(minLength: DesignSpacing.base)
+            Button(L10n.t("配置", "Set Up", "Configurer")) {
+                model.relaunchFinderSetup()
+            }
+            .nativeButton()
+            .controlSize(.small)
+            Button(L10n.t("稍后", "Later", "Plus tard")) {
+                model.finderBannerDismissed = true
+            }
+            .nativeButton()
+            .controlSize(.small)
+        }
+        .padding(DesignSpacing.wide)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var accountCard: some View {
@@ -343,11 +375,13 @@ struct SettingsView: View {
         if model.session != nil {
             if !model.activity.active.isEmpty {
                 StatusPill(text: L10n.t("正在传输 \(model.activity.active.count) 项",
-                                        "\(model.activity.active.count) transferring"),
+                                        "\(model.activity.active.count) transferring",
+                                        "\(model.activity.active.count) en cours"),
                            color: AppTheme.brand)
             } else if model.pendingUploadCount > 0 {
                 StatusPill(text: L10n.t("\(model.pendingUploadCount) 项等待发送",
-                                        "\(model.pendingUploadCount) waiting"),
+                                        "\(model.pendingUploadCount) waiting",
+                                        "\(model.pendingUploadCount) en attente"),
                            color: AppTheme.warn)
             } else if model.sessionExpired {
                 StatusPill(text: L10n.t("登录已过期", "Session expired"), color: AppTheme.warn)
@@ -355,7 +389,8 @@ struct SettingsView: View {
                 StatusPill(text: L10n.t("上次操作失败", "Last action failed"), color: DesignPalette.danger)
             } else {
                 StatusPill(text: L10n.t("已是最新 · \(Fmt.clock(model.lastCheckedAt))",
-                                        "Up to date · \(Fmt.clock(model.lastCheckedAt))"),
+                                        "Up to date · \(Fmt.clock(model.lastCheckedAt))",
+                                        "À jour · \(Fmt.clock(model.lastCheckedAt))"),
                            color: AppTheme.good)
             }
         }
@@ -411,15 +446,17 @@ struct SettingsView: View {
     }
 
     private func transferNoun(_ record: TransferRecord) -> String {
-        record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+        record.kind == .download
+            ? L10n.t("下载", "Download", "Téléchargement")
+            : L10n.t("上传", "Upload", "Envoi")
     }
 
     private func transferStateText(_ record: TransferRecord) -> String {
-        if record.cancelled == true { return L10n.t("已取消", "Cancelled") }
+        if record.cancelled == true { return L10n.t("已取消", "Cancelled", "Annulé") }
         let noun = transferNoun(record)
         return record.ok == true
-            ? L10n.t("\(noun)完成", "\(noun) complete")
-            : L10n.t("\(noun)失败", "\(noun) failed")
+            ? L10n.t("\(noun)完成", "\(noun) complete", "\(noun) terminé")
+            : L10n.t("\(noun)失败", "\(noun) failed", "\(noun) échoué")
     }
 
     private var finderCard: some View {
@@ -849,7 +886,7 @@ struct SettingsView: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 if let original = PathRules.originalName(fromConflict: record.name) {
-                                    Text(L10n.t("原文件：\(original)", "Original: \(original)"))
+                                    Text(L10n.t("原文件：\(original)", "Original: \(original)", "Original : \(original)"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -1158,6 +1195,15 @@ struct SettingsView: View {
                 Text(L10n.t("传输完成时播放提示音", "Play a sound when a transfer finishes"))
             }
             .toggleStyle(.checkbox)
+            HStack {
+                Text(L10n.t("配置引导", "Setup assistant", "Assistant de configuration"))
+                Spacer()
+                Button(L10n.t("重新运行…", "Run Again…", "Relancer…")) {
+                    model.relaunchOnboarding()
+                }
+                .nativeButton()
+                .controlSize(.small)
+            }
         }
         .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -22,7 +22,7 @@ public struct OAuthTokenRequestError: Error, LocalizedError, Equatable, Sendable
     public var isAuthRejection: Bool { [400, 401, 403].contains(status) }
 
     public var localizedDescription: String {
-        L10n.t("获取登录令牌失败: \(body)", "Could not obtain the sign-in token: \(body)")
+        L10n.t("获取登录令牌失败: \(body)", "Could not obtain the sign-in token: \(body)", "Impossible d’obtenir le jeton de connexion : \(body)")
     }
 }
 
@@ -76,7 +76,7 @@ public final class OAuthClient: @unchecked Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw OAuthError(L10n.t("OAuth 客户端注册失败: \(Self.shortBody(data))", "OAuth client registration failed: \(Self.shortBody(data))"))
+            throw OAuthError(L10n.t("OAuth 客户端注册失败: \(Self.shortBody(data))", "OAuth client registration failed: \(Self.shortBody(data))", "Échec de l’enregistrement du client OAuth : \(Self.shortBody(data))"))
         }
         struct Raw: Decodable {
             let client_id: String
@@ -181,7 +181,7 @@ public final class OAuthClient: @unchecked Sendable {
                                 redirectURI: redirectURI, payload: tokens, keyPEM: keyPEM)
         }
         let message = (object?["message"] as? String) ?? (object?["msg"] as? String) ?? Self.shortBody(data)
-        throw OAuthError(L10n.t("登录失败: \(message)", "Sign-in failed: \(message)"))
+        throw OAuthError(L10n.t("登录失败: \(message)", "Sign-in failed: \(message)", "Échec de la connexion : \(message)"))
     }
 
     public func exchangeCode(code: String, redirectURI: String, clientId: String, clientSecret: String) async throws -> OAuthTokenPayload {
@@ -255,7 +255,7 @@ public final class OAuthClient: @unchecked Sendable {
                     return code
                 }
             }
-            throw OAuthError(L10n.t("登录未返回授权码 (HTTP \(http.statusCode))", "Sign-in did not return an authorization code (HTTP \(http.statusCode))"))
+            throw OAuthError(L10n.t("登录未返回授权码 (HTTP \(http.statusCode))", "Sign-in did not return an authorization code (HTTP \(http.statusCode))", "La connexion n’a pas renvoyé de code d’autorisation (HTTP \(http.statusCode))"))
         }
         throw OAuthError(L10n.t("登录重定向次数过多", "Too many sign-in redirects"))
     }

@@ -41,9 +41,9 @@ public enum SyncError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .missingParent(let p): return L10n.t("缺少远端父目录记录: \(p)", "Missing remote parent record: \(p)")
-        case .missingLocalFile(let p): return L10n.t("本地文件不存在: \(p)", "Local file does not exist: \(p)")
-        case .notAFile(let p): return L10n.t("不是文件: \(p)", "Not a file: \(p)")
+        case .missingParent(let p): return L10n.t("缺少远端父目录记录: \(p)", "Missing remote parent record: \(p)", "Enregistrement parent distant manquant : \(p)")
+        case .missingLocalFile(let p): return L10n.t("本地文件不存在: \(p)", "Local file does not exist: \(p)", "Le fichier local n’existe pas : \(p)")
+        case .notAFile(let p): return L10n.t("不是文件: \(p)", "Not a file: \(p)", "Ce n’est pas un fichier : \(p)")
         }
     }
 }
@@ -64,7 +64,7 @@ public struct SyncEngine: Sendable {
         do {
             remoteNodes = try await loadRemoteTree(rootDocid: rootDocid, api: api)
         } catch {
-            report.errors.append(L10n.t("读取远端目录失败: \(error.localizedDescription)", "Could not read the remote folder: \(error.localizedDescription)"))
+            report.errors.append(L10n.t("读取远端目录失败: \(error.localizedDescription)", "Could not read the remote folder: \(error.localizedDescription)", "Impossible de lire le dossier distant : \(error.localizedDescription)"))
             return report
         }
 

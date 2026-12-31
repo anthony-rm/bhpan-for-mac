@@ -49,7 +49,32 @@ public final class LocalCallbackServer: @unchecked Sendable {
     public func wait(timeout: TimeInterval) throws -> Callback {
         var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         let ready = poll(&pfd, 1, Int32(timeout * 1000))
-        guard ready > 0 else { throw OAuthError(L10n.t("等待浏览器登录超时", "Timed out waiting for browser sign-in")) }
+        guard ready > 0 else {
+            throw OAuthError(L10n.t("等待浏览器登录超时", "Timed out waiting for browser sign-in",
+                                    "Délai dépassé en attendant la connexion via le navigateur"))
+        }
+        return try readCallback()
+    }
+
+    /// Cancellable variant for the app: polls in short slices so cancelling the
+    /// surrounding task stops waiting immediately instead of blocking 5 minutes.
+    public func waitCancellable(timeout: TimeInterval) async throws -> Callback {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if Task.isCancelled { throw CancellationError() }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&pfd, 1, 200)
+            if ready > 0 { return try readCallback() }
+            if ready < 0 && errno != EINTR {
+                throw OAuthError(L10n.t("本地回调失败", "Local callback failed", "Échec du retour local"))
+            }
+            if Task.isCancelled { throw CancellationError() }
+        }
+        throw OAuthError(L10n.t("等待浏览器登录超时", "Timed out waiting for browser sign-in",
+                                "Délai dépassé en attendant la connexion via le navigateur"))
+    }
+
+    private func readCallback() throws -> Callback {
         var client = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let clientFD = withUnsafeMutablePointer(to: &client) { pointer in
@@ -57,7 +82,9 @@ public final class LocalCallbackServer: @unchecked Sendable {
                 accept(fd, $0, &length)
             }
         }
-        guard clientFD >= 0 else { throw OAuthError(L10n.t("本地回调失败", "Local callback failed")) }
+        guard clientFD >= 0 else {
+            throw OAuthError(L10n.t("本地回调失败", "Local callback failed", "Échec du retour local"))
+        }
         defer { close(clientFD) }
         var buffer = [UInt8](repeating: 0, count: 8192)
         let count = read(clientFD, &buffer, buffer.count)
