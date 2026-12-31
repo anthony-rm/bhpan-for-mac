@@ -33,6 +33,10 @@ enum BHPanAppMain {
                 print("\(name): \(Int(host.fittingSize.width))x\(Int(host.fittingSize.height)) subviews=\(host.subviews.count)")
             }
             model.quota = QuotaInfo(allocated: 200_000_000_000, used: 9_990_000_000)
+            model.libraries = [
+                Library(id: "lib-personal", name: "安泰_73246201", category: .personal),
+                Library(id: "lib-course", name: "Course materials", category: .custom),
+            ]
             model.cacheStats = CacheStats(records: 128, files: 244, downloadedFiles: 12,
                                           downloadedBytes: 412_000_000, metadataBytes: 1_200_000)
             model.diskFree = 123_000_000_000
@@ -58,12 +62,35 @@ enum BHPanAppMain {
                 ],
                 recent: [
                     TransferRecord(kind: .upload, name: "notes.pdf", size: 2_000_000,
-                                   endedAt: Date().timeIntervalSince1970, ok: true),
+                                   endedAt: Date().timeIntervalSince1970, ok: true,
+                                   docid: "gns://9192/N/notes.pdf", isDirectory: false),
                     TransferRecord(kind: .download, name: "slides.pptx", size: 8_000_000,
                                    endedAt: Date().timeIntervalSince1970, ok: false, itemIdentifier: "probe",
-                                   error: "HTTP 503"),
+                                   error: "HTTP 503", docid: "gns://9192/N/slides.pptx", isDirectory: false),
                 ]
             )
+            var queueUploading = UploadQueueItem(url: URL(fileURLWithPath: "/tmp/lecture.pdf"),
+                                                 name: "lecture.pdf", isDirectory: false, size: 12_000_000)
+            queueUploading.state = .uploading
+            queueUploading.bytesDone = 5_000_000
+            var queueFailed = UploadQueueItem(url: URL(fileURLWithPath: "/tmp/lab.zip"),
+                                              name: "lab.zip", isDirectory: false, size: 88_000_000)
+            queueFailed.state = .failed("Part upload failed (HTTP 503)")
+            var queueDone = UploadQueueItem(url: URL(fileURLWithPath: "/tmp/notes.pdf"),
+                                            name: "notes.pdf", isDirectory: false, size: 2_000_000)
+            queueDone.state = .done
+            model.uploadQueue = [
+                queueUploading,
+                UploadQueueItem(url: URL(fileURLWithPath: "/tmp/slides.pptx"),
+                                name: "slides.pptx", isDirectory: false, size: 8_000_000),
+                queueFailed,
+                queueDone,
+            ]
+            model.lastRefreshMessage = "已检查 · 12:00"
+            model.diagnostics = [
+                DiagnosticResult(title: "连接", ok: true, detail: "182 ms · 9.99 GB / 200 GB"),
+                DiagnosticResult(title: "Finder 扩展", ok: false, detail: "探测: 不可用 · 挂载: 不可访问"),
+            ]
             for section in SettingsSection.allCases {
                 model.settingsSection = section
                 probe("settings-\(section.rawValue)", SettingsView(model: model), CGSize(width: 960, height: 680))
@@ -102,6 +129,9 @@ enum BHPanAppMain {
             revisions.revisions = [FileRevision(rev: "abcdef1234567890", name: "lecture.pdf", size: 2_400_000,
                                                 modified: Date(), editor: "user")]
             probe("versions-list", VersionsView(model: revisions), CGSize(width: 620, height: 480))
+            let handlers = MenuHandlers(openFinder: {}, openSearch: {}, upload: {}, refreshFinder: {},
+                                        openSettings: {}, openExtensions: {}, showLogin: {}, quit: {})
+            probe("menu-popover", MenuContentView(model: model, handlers: handlers), CGSize(width: 320, height: 460))
             return
         }
         if CommandLine.arguments.contains("--probe-menu") {

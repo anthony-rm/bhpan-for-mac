@@ -103,19 +103,23 @@ struct SearchView: View {
                         Text(result.name)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        if let parent = result.parentPath, !parent.isEmpty {
-                            Text(parent.replacingOccurrences(of: "gns://", with: ""))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                        HStack(spacing: DesignSpacing.compact) {
+                            if let parent = result.parentPath, !parent.isEmpty {
+                                Text(parent.replacingOccurrences(of: "gns://", with: ""))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text("·")
+                            }
+                            Text(Fmt.relative(result.modified))
+                            if !result.isDir {
+                                Text("· \(Fmt.bytes(result.size))")
+                                    .monospacedDigit()
+                            }
                         }
-                    }
-                    Spacer(minLength: DesignSpacing.base)
-                    Text(result.isDir ? "—" : Fmt.bytes(result.size))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                    }
+                    Spacer(minLength: DesignSpacing.base)
                 }
                 .padding(.leading, DesignSpacing.medium)
                 .padding(.vertical, DesignSpacing.base)
@@ -123,6 +127,16 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("在访达中显示（未缓存时在网页中打开）", "Reveal in Finder (opens the web client if not cached)"))
+            if !result.isDir {
+                Button {
+                    model.downloadSearchResult(result)
+                } label: {
+                    Image(systemName: "arrow.down.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("下载…", "Download…"))
+            }
             Button {
                 model.openSearchResult(result)
             } label: {

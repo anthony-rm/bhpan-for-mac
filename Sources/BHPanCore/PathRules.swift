@@ -57,4 +57,15 @@ public enum PathRules {
     public static func conflictPath(for path: String, at date: Date, timeZone: TimeZone = .current) -> String {
         join(parent(of: path), conflictFileName(for: name(of: path), at: date, timeZone: timeZone))
     }
+
+    /// `report (conflict 2026-12-22 21.45.03).pdf` -> `report.pdf`; nil when not a conflict copy.
+    public static func originalName(fromConflict name: String) -> String? {
+        let pattern = #" \(conflict \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\)"#
+        guard let range = name.range(of: pattern, options: .regularExpression) else { return nil }
+        return String(name[..<range.lowerBound]) + String(name[range.upperBound...])
+    }
+
+    public static func isConflictName(_ name: String) -> Bool {
+        originalName(fromConflict: name) != nil
+    }
 }

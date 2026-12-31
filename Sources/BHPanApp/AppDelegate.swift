@@ -4,9 +4,11 @@ import UserNotifications
 import BHPanCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let model = AppModel()
     private var statusItem: NSStatusItem!
+    private let popover = NSPopover()
+    private let hotkey = GlobalHotkey()
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var searchWindow: NSWindow?
@@ -19,9 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "cloud", accessibilityDescription: "bhpan")
         statusItem.button?.image?.isTemplate = true
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusItemClicked(_:))
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         model.onNeedsLogin = { [weak self] in self?.showOnboarding() }
         model.onLoggedIn = { [weak self] in self?.refreshStatusItem() }
@@ -29,12 +31,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         model.onStatusChange = { [weak self] in self?.refreshStatusItem() }
         model.onVersionsRequested = { [weak self] identifier in self?.showVersions(identifier) }
         model.onShareRequested = { [weak self] identifier in self?.showShare(identifier) }
+        model.onHotkeyConfigChanged = { [weak self] in self?.registerHotkey() }
+        registerHotkey()
         model.start()
         refreshStatusItem()
-
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        hotkey.unregister()
+    }
 
     /// The app runs as an accessory (menu-bar only), so AppKit installs no main menu —
     /// without an Edit menu the ⌘C/⌘V/⌘X/⌘A/⌘Z key equivalents never reach SwiftUI text fields.
@@ -67,13 +74,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return mainMenu
     }
 
+    // MARK: - Status item, popover and hotkey
+
+    private func registerHotkey() {
+        hotkey.register(preset: model.config.hotkey) { [weak self] in
+            guard let self else { return }
+            if self.popover.isShown {
+                self.popover.performClose(nil)
+            } else {
+                self.showPopover()
+            }
+        }
+    }
+
+    @objc private func statusItemClicked(_ sender: Any?) {
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            showPopover()
+        }
+    }
+
+    private func showPopover() {
+        guard let button = statusItem.button else { return }
+        if popover.contentViewController == nil {
+            popover.behavior = .transient
+            popover.animates = true
+            popover.contentSize = NSSize(width: 320, height: 480)
+            popover.contentViewController = NSHostingController(rootView: MenuContentView(model: model, handlers: makeHandlers()))
+        }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func makeHandlers() -> MenuHandlers {
+        MenuHandlers(
+            openFinder: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.model.openFinderLocation()
+            },
+            openSearch: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.showSearch()
+            },
+            upload: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.model.chooseAndUpload()
+            },
+            refreshFinder: { [weak self] in
+                self?.model.refreshEverythingNowTask()
+            },
+            openSettings: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.showSettings()
+            },
+            openExtensions: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.model.openExtensionsSettings()
+            },
+            showLogin: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.showLogin()
+            },
+            quit: { NSApp.terminate(nil) }
+        )
+    }
+
     private func refreshStatusItem() {
-        let symbol: String
+        let active = model.activity.active
+        var symbol: String
+        var progress: Double?
         if model.syncing {
             symbol = "arrow.triangle.2.circlepath"
-        } else if !model.activity.active.isEmpty {
-            let downloads = model.activity.active.filter { $0.kind == .download }.count
-            let uploads = model.activity.active.count - downloads
+        } else if !active.isEmpty {
+            let downloads = active.filter { $0.kind == .download }.count
+            let uploads = active.count - downloads
             if uploads == 0 {
                 symbol = "arrow.down.circle"
             } else if downloads == 0 {
@@ -81,24 +156,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             } else {
                 symbol = "arrow.up.arrow.down.circle"
             }
+            let sized = active.filter { $0.size > 0 && $0.bytesDone != nil }
+            if !sized.isEmpty {
+                let done = sized.reduce(Int64(0)) { $0 + min($1.bytesDone ?? 0, $1.size) }
+                let total = sized.reduce(Int64(0)) { $0 + $1.size }
+                if total > 0 { progress = Double(done) / Double(total) }
+            }
         } else if let flash = model.flashTransfer {
             symbol = flash.ok == true ? "checkmark.circle" : "exclamationmark.icloud"
         } else if model.session == nil {
             symbol = "cloud"
-        } else if model.sessionExpired {
-            symbol = "exclamationmark.icloud"
-        } else if !model.domainEnabled {
-            symbol = "exclamationmark.icloud"
-        } else if model.lastError != nil {
+        } else if model.sessionExpired || !model.domainEnabled || model.lastError != nil {
             symbol = "exclamationmark.icloud"
         } else {
             symbol = "icloud.fill"
         }
-        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "bhpan")
+        statusItem.button?.image = statusImage(symbol: symbol, progress: progress)
         statusItem.button?.image?.isTemplate = true
         var tooltip = "bhpan — \(model.statusText)"
-        if !model.activity.active.isEmpty {
-            tooltip += " · " + L10n.t("\(model.activity.active.count) 项传输", "\(model.activity.active.count) transfers")
+        if !active.isEmpty {
+            tooltip += " · " + L10n.t("\(active.count) 项传输", "\(active.count) transfers")
+            if let progress { tooltip += " · \(Fmt.percent(progress))" }
         } else if let flash = model.flashTransfer {
             let noun = flash.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
             let state = flash.ok == true
@@ -109,131 +187,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         statusItem.button?.toolTip = tooltip
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let status = NSMenuItem(title: model.statusText, action: nil, keyEquivalent: "")
-        status.isEnabled = false
-        menu.addItem(status)
-        if let quota = model.quota, quota.allocated > 0 {
-            let used = Fmt.bytes(quota.used)
-            let total = Fmt.bytes(quota.allocated)
-            let text = L10n.t("云盘已用 \(used) / \(total)（\(Fmt.percent(quota.fraction))）",
-                              "Drive: \(used) of \(total) used (\(Fmt.percent(quota.fraction)))")
-            let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            menu.addItem(item)
+    /// Template-drawn status icon: the SF Symbol, optionally wrapped in a progress ring.
+    private func statusImage(symbol: String, progress: Double?) -> NSImage? {
+        guard let progress else {
+            return NSImage(systemSymbolName: symbol, accessibilityDescription: "bhpan")
         }
-        if !model.activity.active.isEmpty {
-            let downloads = model.activity.active.filter { $0.kind == .download }.count
-            let uploads = model.activity.active.count - downloads
-            let text = L10n.t("正在传输：\(downloads) 下载 · \(uploads) 上传",
-                              "Transferring: \(downloads) down · \(uploads) up")
-            let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            menu.addItem(item)
-            for record in model.activity.active.prefix(4) {
-                let detail: String
-                if let done = record.bytesDone, record.size > 0 {
-                    detail = Fmt.percent(min(1, Double(done) / Double(record.size)))
-                } else if record.size > 0 {
-                    detail = Fmt.bytes(record.size)
-                } else {
-                    detail = ""
-                }
-                let title = detail.isEmpty ? "  \(record.name)" : "  \(record.name) — \(detail)"
-                let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                entry.isEnabled = false
-                entry.image = NSImage(systemSymbolName: record.kind == .download ? "arrow.down.circle" : "arrow.up.circle",
-                                      accessibilityDescription: nil)
-                menu.addItem(entry)
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            let radius: CGFloat = 7.4
+            let track = NSBezierPath()
+            track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+            track.lineWidth = 1.6
+            NSColor.black.withAlphaComponent(0.25).setStroke()
+            track.stroke()
+
+            let fraction = CGFloat(max(0.03, min(progress, 1)))
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: center, radius: radius, startAngle: 90,
+                          endAngle: 90 - 360 * fraction, clockwise: true)
+            arc.lineWidth = 1.8
+            arc.lineCapStyle = .round
+            NSColor.black.setStroke()
+            arc.stroke()
+
+            if let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+                let config = NSImage.SymbolConfiguration(pointSize: 7, weight: .semibold)
+                let small = glyph.withSymbolConfiguration(config) ?? glyph
+                let glyphSize = NSSize(width: 10, height: 10)
+                small.draw(in: NSRect(x: rect.midX - glyphSize.width / 2,
+                                      y: rect.midY - glyphSize.height / 2,
+                                      width: glyphSize.width, height: glyphSize.height))
             }
-            if model.activity.active.count > 4 {
-                let more = NSMenuItem(title: L10n.t("  …以及其他 \(model.activity.active.count - 4) 项",
-                                                    "  …and \(model.activity.active.count - 4) more"),
-                                      action: nil, keyEquivalent: "")
-                more.isEnabled = false
-                menu.addItem(more)
-            }
-        } else if let recent = model.activity.recent.first {
-            let cancelled = recent.cancelled == true
-            let ok = recent.ok == true
-            let noun = recent.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
-            let state = cancelled
-                ? L10n.t("已取消", "Cancelled")
-                : (ok ? L10n.t("\(noun)完成", "\(noun) complete") : L10n.t("\(noun)失败", "\(noun) failed"))
-            let stamp = Fmt.clock(recent.endedDate ?? recent.startedDate)
-            let entry = NSMenuItem(title: "\(state)：\(recent.name) · \(stamp)", action: nil, keyEquivalent: "")
-            entry.isEnabled = false
-            let symbol = cancelled ? "slash.circle" : (ok ? "checkmark.circle" : "xmark.circle")
-            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            menu.addItem(entry)
-        } else if model.session != nil && !model.sessionExpired && model.domainEnabled {
-            let entry = NSMenuItem(title: L10n.t("已是最新 · 检查于 \(Fmt.clock(model.lastCheckedAt))",
-                                                 "Up to date · checked \(Fmt.clock(model.lastCheckedAt))"),
-                                   action: nil, keyEquivalent: "")
-            entry.isEnabled = false
-            entry.image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: nil)
-            menu.addItem(entry)
+            return true
         }
-        if !model.favorites.isEmpty {
-            menu.addItem(.separator())
-            for (index, favorite) in model.favorites.enumerated() {
-                let entry = item(favorite.name, #selector(favoriteClicked(_:)))
-                entry.tag = index
-                entry.image = NSImage(systemSymbolName: favorite.isDir ? "folder" : "doc", accessibilityDescription: nil)
-                menu.addItem(entry)
-            }
-        }
-        if !model.pins.isEmpty {
-            menu.addItem(.separator())
-            let header = NSMenuItem(title: L10n.t("离线", "Offline"), action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            menu.addItem(header)
-            for (index, pin) in model.pins.enumerated() {
-                let entry = item(pin.name, #selector(pinClicked(_:)))
-                entry.tag = index
-                entry.image = NSImage(systemSymbolName: pin.isDir ? "folder.fill" : "doc.fill", accessibilityDescription: nil)
-                menu.addItem(entry)
-            }
-        }
-        menu.addItem(.separator())
-        if model.session == nil || model.sessionExpired {
-            let title = model.sessionExpired ? L10n.t("重新登录…", "Sign In Again…") : L10n.t("登录…", "Sign in…")
-            menu.addItem(item(title, #selector(showLogin), symbol: "person.crop.circle"))
-            menu.addItem(.separator())
-        }
-        if model.session != nil {
-            menu.addItem(item(L10n.t("在 Finder 中打开", "Open in Finder"), #selector(openFinder), symbol: "folder"))
-            menu.addItem(item(L10n.t("搜索…", "Search…"), #selector(showSearch), symbol: "magnifyingglass"))
-            menu.addItem(item(L10n.t("上传文件或文件夹…", "Upload Files or Folder…"), #selector(uploadFiles), symbol: "arrow.up.circle"))
-            menu.addItem(item(L10n.t("刷新 Finder", "Refresh Finder"), #selector(refreshFinder), symbol: "arrow.clockwise"))
-            if !model.domainEnabled {
-                menu.addItem(item(L10n.t("在系统设置中启用…", "Enable in System Settings…"),
-                                  #selector(openExtensionsSettings), symbol: "gearshape"))
-            }
-            menu.addItem(.separator())
-            let settings = item(L10n.t("设置…", "Settings…"), #selector(showSettings), symbol: "gearshape")
-            settings.keyEquivalent = ","
-            menu.addItem(settings)
-            menu.addItem(.separator())
-        }
-        let quit = item(L10n.t("退出 bhpan", "Quit bhpan"), #selector(quitApp), symbol: "power")
-        quit.keyEquivalent = "q"
-        menu.addItem(quit)
+        return image
     }
 
-    @objc private func quitApp() {
-        NSApp.terminate(nil)
-    }
-
-    private func item(_ title: String, _ action: Selector, symbol: String? = nil) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        if let symbol {
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        }
-        return item
-    }
+    // MARK: - Windows
 
     @objc private func openFinder() {
         model.openFinderLocation()
@@ -245,16 +236,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     @objc private func openExtensionsSettings() {
         model.openExtensionsSettings()
-    }
-
-    @objc private func favoriteClicked(_ sender: NSMenuItem) {
-        guard sender.tag >= 0, sender.tag < model.favorites.count else { return }
-        model.revealFavorite(model.favorites[sender.tag])
-    }
-
-    @objc private func pinClicked(_ sender: NSMenuItem) {
-        guard sender.tag >= 0, sender.tag < model.pins.count else { return }
-        model.revealPin(model.pins[sender.tag])
     }
 
     @objc private func uploadFiles() {
@@ -282,7 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return window
     }
 
-    @objc private func showSearch() {
+    private func showSearch() {
         if searchWindow == nil {
             let window = makeWindow(title: L10n.t("搜索", "Search"),
                                     size: NSSize(width: 620, height: 480),

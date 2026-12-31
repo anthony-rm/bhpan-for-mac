@@ -34,10 +34,13 @@ public actor BHPanClient: RemoteAPI {
     private let store: SessionStore?
     private let http: URLSession
     private let base: String
+    private let resumeStore: UploadResumeStore
 
-    public init(session: UserSession, store: SessionStore? = nil, http: URLSession? = nil) {
+    public init(session: UserSession, store: SessionStore? = nil, http: URLSession? = nil,
+                resumeStore: UploadResumeStore? = nil) {
         self.session = session
         self.store = store
+        self.resumeStore = resumeStore ?? UploadResumeStore(paths: .standard())
         self.oauth = OAuthClient(server: session.server, session: http)
         if let http {
             self.http = http
@@ -467,6 +470,151 @@ public actor BHPanClient: RemoteAPI {
                        isCancelled: (@Sendable () async -> Bool)?,
                        progress: (@Sendable (Int64, Int64) -> Void)?,
                        chunkSize: Int, partBatchSize: Int, maxConcurrentParts: Int) async throws -> UploadedFile {
+        let partCount = max(1, Int((length + Int64(chunkSize) - 1) / Int64(chunkSize)))
+        let key = UploadResumeStore.key(fileURL: fileURL, length: length, parent: existingDocId ?? parent,
+                                        name: name, existingDocId: existingDocId)
+        let fileModified = ((try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.modificationDate] as? Date)?
+            .timeIntervalSince1970) ?? 0
+        var state: MultipartUploadState
+        var resumed = false
+        if let saved = resumeStore.load(key: key), saved.chunkSize == chunkSize, saved.partCount == partCount,
+           saved.fileSize == length, saved.filePath == fileURL.path, saved.fileModified == fileModified {
+            state = saved
+            resumed = true
+        } else {
+            resumeStore.remove(key: key)
+            state = try await startMultipartUpload(key: key, parent: parent, name: name, existingDocId: existingDocId,
+                                                   fileURL: fileURL, length: length, fileModified: fileModified,
+                                                   chunkSize: chunkSize, partCount: partCount)
+        }
+        let descriptor = open(fileURL.path, O_RDONLY)
+        guard descriptor >= 0 else {
+            throw APIError(status: 0, code: nil,
+                           message: L10n.t("无法读取本地文件：\(fileURL.lastPathComponent)",
+                                            "Could not read the local file: \(fileURL.lastPathComponent)"))
+        }
+        defer { close(descriptor) }
+        let uploadSession = makeUploadSession()
+        defer { uploadSession.finishTasksAndInvalidate() }
+        let reporter = UploadProgressReporter(total: length, progress: progress)
+        let batchSize = max(partBatchSize, 1)
+        let concurrency = max(maxConcurrentParts, 1)
+        while true {
+            do {
+                var completedBytes: Int64 = state.sizes.values.reduce(0) { $0 + Int64($1) }
+                reporter.report(done: completedBytes, force: true)
+                var batchStart = 1
+                while batchStart <= partCount {
+                    try Task.checkCancellation()
+                    if let isCancelled, await isCancelled() { throw CancellationError() }
+                    let batchEnd = min(partCount, batchStart + batchSize - 1)
+                    let missing = (batchStart...batchEnd).filter { state.etags[String($0)] == nil }
+                    if !missing.isEmpty {
+                        let authrequests = try await signedParts(docid: state.docid, rev: state.rev,
+                                                                 uploadid: state.uploadid, first: batchStart, last: batchEnd)
+                        var nextOffset = 0
+                        var inFlight = 0
+                        let docid = state.docid, rev = state.rev, uploadid = state.uploadid
+                        try await withThrowingTaskGroup(of: (Int, String, Int).self) { group in
+                            while nextOffset < missing.count || inFlight > 0 {
+                                while inFlight < concurrency && nextOffset < missing.count {
+                                    let index = missing[nextOffset]
+                                    nextOffset += 1
+                                    inFlight += 1
+                                    let entry = authrequests[String(index)]
+                                    group.addTask { [self] in
+                                        try await self.uploadPartWithRetry(index: index, descriptor: descriptor,
+                                                                           chunkSize: chunkSize, length: length,
+                                                                           docid: docid, rev: rev, uploadid: uploadid,
+                                                                           entry: entry, session: uploadSession,
+                                                                           isCancelled: isCancelled)
+                                    }
+                                }
+                                guard let (index, etag, size) = try await group.next() else { break }
+                                inFlight -= 1
+                                state.etags[String(index)] = etag
+                                state.sizes[String(index)] = size
+                                state.updatedAt = Date().timeIntervalSince1970
+                                resumeStore.save(state)
+                                completedBytes += Int64(size)
+                                reporter.report(done: completedBytes)
+                            }
+                        }
+                    }
+                    batchStart = batchEnd + 1
+                }
+                reporter.report(done: length, force: true)
+                if let isCancelled, await isCancelled() { throw CancellationError() }
+                var partInfo: [String: [Any]] = [:]
+                for index in 1...partCount {
+                    guard let etag = state.etags[String(index)], let size = state.sizes[String(index)] else {
+                        throw APIError(status: 0, code: nil,
+                                       message: L10n.t("上传状态不完整，正在重新开始", "Upload state is incomplete; restarting"))
+                    }
+                    partInfo[String(index)] = [etag, size]
+                }
+                let completeData = try await sendRawBody("POST", "/file/oscompleteupload",
+                                                         body: ["partinfo": partInfo, "docid": state.docid,
+                                                                "rev": state.rev, "uploadid": state.uploadid])
+                guard let multipart = String(data: completeData, encoding: .utf8),
+                      let parsed = Self.parseCompleteResponse(multipart),
+                      let finalizeURL = URL(string: parsed.authrequest[1]) else {
+                    throw APIError(status: 0, code: nil,
+                                   message: L10n.t("上传完成响应解析失败", "Could not parse the upload completion response"))
+                }
+                var finalize = URLRequest(url: finalizeURL)
+                finalize.httpMethod = parsed.authrequest[0]
+                finalize.timeoutInterval = 120
+                for line in parsed.authrequest.dropFirst(2) {
+                    if let range = line.range(of: ": ") {
+                        let header = String(line[..<range.lowerBound])
+                        if header.lowercased() == "x-as-userid" { continue }
+                        finalize.setValue(String(line[range.upperBound...]), forHTTPHeaderField: header)
+                    }
+                }
+                finalize.httpBody = Data(parsed.xml.utf8)
+                if let isCancelled, await isCancelled() { throw CancellationError() }
+                let finalizeData: Data
+                let finalizeResponse: URLResponse
+                do {
+                    (finalizeData, finalizeResponse) = try await CancellableOperation.run(isCancelled: isCancelled) {
+                        try await uploadSession.data(for: finalize)
+                    }
+                } catch let error as URLError where Self.isTransient(error) {
+                    (finalizeData, finalizeResponse) = try await uploadSession.data(for: finalize)
+                }
+                guard let finalizeHTTP = finalizeResponse as? HTTPURLResponse, (200..<300).contains(finalizeHTTP.statusCode) else {
+                    let status = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
+                    throw APIError(status: status, code: nil, message: L10n.t("完成上传失败: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))", "Could not finish the upload: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))"))
+                }
+                if let isCancelled, await isCancelled() { throw CancellationError() }
+                _ = try await send("POST", "/file/osendupload", body: ["docid": state.docid, "rev": state.rev])
+                resumeStore.remove(key: key)
+                return UploadedFile(docid: state.docid, rev: state.rev, size: length, name: name)
+            } catch is CancellationError {
+                resumeStore.remove(key: key)
+                let docid = state.docid, rev = state.rev, uploadid = state.uploadid
+                Task { [weak self] in await self?.abortMultipart(docid: docid, rev: rev, uploadid: uploadid) }
+                throw CancellationError()
+            } catch {
+                if resumed && Self.invalidatesResumeSession(error) {
+                    resumed = false
+                    resumeStore.remove(key: key)
+                    state = try await startMultipartUpload(key: key, parent: parent, name: name,
+                                                           existingDocId: existingDocId, fileURL: fileURL,
+                                                           length: length, fileModified: fileModified,
+                                                           chunkSize: chunkSize, partCount: partCount)
+                    continue
+                }
+                resumeStore.save(state)
+                throw error
+            }
+        }
+    }
+
+    private func startMultipartUpload(key: String, parent: String, name: String, existingDocId: String?,
+                                      fileURL: URL, length: Int64, fileModified: Double,
+                                      chunkSize: Int, partCount: Int) async throws -> MultipartUploadState {
         var initBody: [String: Any] = ["length": length]
         if let existingDocId {
             initBody["docid"] = existingDocId
@@ -482,93 +630,24 @@ public actor BHPanClient: RemoteAPI {
             let rev: String
         }
         let initResponse = try JSONDecoder().decode(InitResponse.self, from: initData)
-        let partCount = max(1, Int((length + Int64(chunkSize) - 1) / Int64(chunkSize)))
-        let descriptor = open(fileURL.path, O_RDONLY)
-        guard descriptor >= 0 else {
-            throw APIError(status: 0, code: nil,
-                           message: L10n.t("无法读取本地文件：\(fileURL.lastPathComponent)",
-                                            "Could not read the local file: \(fileURL.lastPathComponent)"))
-        }
-        defer { close(descriptor) }
-        let uploadSession = makeUploadSession()
-        defer { uploadSession.finishTasksAndInvalidate() }
-        let reporter = UploadProgressReporter(total: length, progress: progress)
-        let batchSize = max(partBatchSize, 1)
-        let concurrency = max(maxConcurrentParts, 1)
-        var completedBytes: Int64 = 0
-        var partInfo: [String: [Any]] = [:]
-        var batchStart = 1
-        while batchStart <= partCount {
-            try Task.checkCancellation()
-            if let isCancelled, await isCancelled() { throw CancellationError() }
-            let batchEnd = min(partCount, batchStart + batchSize - 1)
-            let authrequests = try await signedParts(docid: initResponse.docid, rev: initResponse.rev,
-                                                     uploadid: initResponse.uploadid, first: batchStart, last: batchEnd)
-            var nextIndex = batchStart
-            var inFlight = 0
-            try await withThrowingTaskGroup(of: (Int, String, Int).self) { group in
-                while nextIndex <= batchEnd || inFlight > 0 {
-                    while inFlight < concurrency && nextIndex <= batchEnd {
-                        let index = nextIndex
-                        nextIndex += 1
-                        inFlight += 1
-                        let entry = authrequests[String(index)]
-                        group.addTask { [self] in
-                            try await self.uploadPartWithRetry(index: index, descriptor: descriptor,
-                                                               chunkSize: chunkSize, length: length,
-                                                          docid: initResponse.docid, rev: initResponse.rev,
-                                                          uploadid: initResponse.uploadid, entry: entry,
-                                                          session: uploadSession, isCancelled: isCancelled)
-                        }
-                    }
-                    guard let (index, etag, size) = try await group.next() else { break }
-                    inFlight -= 1
-                    partInfo[String(index)] = [etag, size]
-                    completedBytes += Int64(size)
-                    reporter.report(done: completedBytes)
-                }
-            }
-            batchStart = batchEnd + 1
-        }
-        reporter.report(done: length, force: true)
-        if let isCancelled, await isCancelled() { throw CancellationError() }
-        let completeData = try await sendRawBody("POST", "/file/oscompleteupload",
-                                                 body: ["partinfo": partInfo, "docid": initResponse.docid,
-                                                        "rev": initResponse.rev, "uploadid": initResponse.uploadid])
-        guard let multipart = String(data: completeData, encoding: .utf8),
-              let parsed = Self.parseCompleteResponse(multipart),
-              let finalizeURL = URL(string: parsed.authrequest[1]) else {
-            throw APIError(status: 0, code: nil,
-                           message: L10n.t("上传完成响应解析失败", "Could not parse the upload completion response"))
-        }
-        var finalize = URLRequest(url: finalizeURL)
-        finalize.httpMethod = parsed.authrequest[0]
-        finalize.timeoutInterval = 120
-        for line in parsed.authrequest.dropFirst(2) {
-            if let range = line.range(of: ": ") {
-                let header = String(line[..<range.lowerBound])
-                if header.lowercased() == "x-as-userid" { continue }
-                finalize.setValue(String(line[range.upperBound...]), forHTTPHeaderField: header)
-            }
-        }
-        finalize.httpBody = Data(parsed.xml.utf8)
-        if let isCancelled, await isCancelled() { throw CancellationError() }
-        let finalizeData: Data
-        let finalizeResponse: URLResponse
-        do {
-            (finalizeData, finalizeResponse) = try await CancellableOperation.run(isCancelled: isCancelled) {
-                try await uploadSession.data(for: finalize)
-            }
-        } catch let error as URLError where Self.isTransient(error) {
-            (finalizeData, finalizeResponse) = try await uploadSession.data(for: finalize)
-        }
-        guard let finalizeHTTP = finalizeResponse as? HTTPURLResponse, (200..<300).contains(finalizeHTTP.statusCode) else {
-            let status = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
-            throw APIError(status: status, code: nil, message: L10n.t("完成上传失败: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))", "Could not finish the upload: \(String(decoding: finalizeData.prefix(160), as: UTF8.self))"))
-        }
-        if let isCancelled, await isCancelled() { throw CancellationError() }
-        _ = try await send("POST", "/file/osendupload", body: ["docid": initResponse.docid, "rev": initResponse.rev])
-        return UploadedFile(docid: initResponse.docid, rev: initResponse.rev, size: length, name: name)
+        let state = MultipartUploadState(key: key, filePath: fileURL.path, fileSize: length,
+                                         fileModified: fileModified, parent: existingDocId ?? parent,
+                                         name: name, existingDocId: existingDocId, uploadid: initResponse.uploadid,
+                                         docid: initResponse.docid, rev: initResponse.rev,
+                                         chunkSize: chunkSize, partCount: partCount)
+        resumeStore.save(state)
+        return state
+    }
+
+    static func invalidatesResumeSession(_ error: Error) -> Bool {
+        guard let api = error as? APIError else { return false }
+        return api.status == 400 || api.status == 403 || api.status == 404 || api.status == 409 || api.status == 410
+    }
+
+    /// Best-effort cleanup of an abandoned server upload session; unknown endpoints are ignored.
+    private func abortMultipart(docid: String, rev: String, uploadid: String) async {
+        _ = try? await send("POST", "/file/osabortmultiupload",
+                            body: ["docid": docid, "rev": rev, "uploadid": uploadid])
     }
 
     private func makeUploadSession() -> URLSession {

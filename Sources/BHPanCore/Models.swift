@@ -132,18 +132,29 @@ public extension UserSession {
 
 public struct AppConfig: Codable, Equatable, Sendable {
     public static let defaultLocalRoot = "~/北航云盘"
+    public static let defaultHotkey = "opt+cmd+b"
 
     public var localRoot: String
     public var syncIntervalSeconds: Double
     public var mirrorEnabled: Bool
     public var language: String
+    /// Global hotkey preset: `off`, `opt+cmd+b`, `opt+cmd+space`, `ctrl+cmd+b`.
+    public var hotkey: String
+    public var completionSound: Bool
+    /// Library chosen as the upload destination; nil means the personal library.
+    public var uploadLibraryID: String?
 
     public init(localRoot: String = AppConfig.defaultLocalRoot,
-                syncIntervalSeconds: Double = 60, mirrorEnabled: Bool = false, language: String = "system") {
+                syncIntervalSeconds: Double = 60, mirrorEnabled: Bool = false, language: String = "system",
+                hotkey: String = AppConfig.defaultHotkey, completionSound: Bool = false,
+                uploadLibraryID: String? = nil) {
         self.localRoot = localRoot
         self.syncIntervalSeconds = syncIntervalSeconds
         self.mirrorEnabled = mirrorEnabled
         self.language = language
+        self.hotkey = hotkey
+        self.completionSound = completionSound
+        self.uploadLibraryID = uploadLibraryID
     }
 
     public init(from decoder: Decoder) throws {
@@ -152,6 +163,9 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.syncIntervalSeconds = try c.decodeIfPresent(Double.self, forKey: .syncIntervalSeconds) ?? 60
         self.mirrorEnabled = try c.decodeIfPresent(Bool.self, forKey: .mirrorEnabled) ?? false
         self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
+        self.hotkey = try c.decodeIfPresent(String.self, forKey: .hotkey) ?? AppConfig.defaultHotkey
+        self.completionSound = try c.decodeIfPresent(Bool.self, forKey: .completionSound) ?? false
+        self.uploadLibraryID = try c.decodeIfPresent(String.self, forKey: .uploadLibraryID)
     }
 
     public var expandedLocalRoot: String {

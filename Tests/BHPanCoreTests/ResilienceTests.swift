@@ -94,6 +94,9 @@ struct ResilienceTests {
         let file = PathRules.conflictFileName(for: "report.pdf", at: date, timeZone: utc)
         #expect(path == "docs/" + file)
         #expect(UploadConflict.name(for: "report.pdf", date: date) == PathRules.conflictFileName(for: "report.pdf", at: date))
+        #expect(PathRules.originalName(fromConflict: "report (conflict 2026-12-22 21.45.03).pdf") == "report.pdf")
+        #expect(PathRules.originalName(fromConflict: "report.pdf") == nil)
+        #expect(PathRules.isConflictName(PathRules.conflictFileName(for: "a b.txt", at: date)))
     }
 
     @Test func activityRecordsDownloadProgress() throws {
@@ -110,6 +113,36 @@ struct ResilienceTests {
         let failedID = store.begin(kind: .upload, name: "fail.bin", size: 10)
         store.end(failedID, ok: false, error: "HTTP 403")
         #expect(store.snapshot().recent.first?.error == "HTTP 403")
+    }
+
+    @Test func configDecodesNewDefaults() throws {
+        let legacy = Data(#"{"localRoot":"~/x","syncIntervalSeconds":30,"mirrorEnabled":false,"language":"en"}"#.utf8)
+        let config = try JSONDecoder().decode(AppConfig.self, from: legacy)
+        #expect(config.localRoot == "~/x")
+        #expect(config.hotkey == AppConfig.defaultHotkey)
+        #expect(config.completionSound == false)
+        #expect(config.uploadLibraryID == nil)
+    }
+
+    @Test func resumeKeyChangesWhenFileOrDestinationChanges() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("file.bin")
+        try Data("12345678".utf8).write(to: url)
+        let first = UploadResumeStore.key(fileURL: url, length: 8, parent: "gns://LIB", name: "file.bin", existingDocId: nil)
+        let otherDest = UploadResumeStore.key(fileURL: url, length: 8, parent: "gns://OTHER", name: "file.bin", existingDocId: nil)
+        #expect(first != otherDest)
+        let store = UploadResumeStore(root: dir.appendingPathComponent("uploads"))
+        let state = MultipartUploadState(key: first, filePath: url.path, fileSize: 8, fileModified: 0, parent: "gns://LIB",
+                                         name: "file.bin", existingDocId: nil, uploadid: "u", docid: "d", rev: "r",
+                                         chunkSize: 4, partCount: 2)
+        store.save(state)
+        #expect(store.load(key: first)?.uploadid == "u")
+        store.remove(key: first)
+        #expect(store.load(key: first) == nil)
+        try Data("1234567890".utf8).write(to: url)
+        let changed = UploadResumeStore.key(fileURL: url, length: 10, parent: "gns://LIB", name: "file.bin", existingDocId: nil)
+        #expect(changed != first)
     }
 
     @Test func readPartSlicesFileByChunk() throws {
@@ -338,6 +371,171 @@ struct ResilienceTests {
         #expect(attempts.value == 2)
     }
 
+    private static func completeStub() -> StubResponse {
+        let body = """
+        --bnd
+        Content-Type: text/xml
+
+        <CompleteMultipartUpload><Part><PartNumber>1</PartNumber></Part></CompleteMultipartUpload>
+        --bnd
+        Content-Type: application/json
+
+        {"authrequest": ["PUT", "https://up.test/finalize"]}
+        --bnd--
+        """
+        return StubResponse(status: 200, headers: [:], chunks: [Data(body.utf8)])
+    }
+
+    @Test func multipartUploadResumesFromCheckpointWithoutReuploadingParts() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defer { StubURLProtocol.reset() }
+        let payload = Data("0123456789".utf8)
+        let url = dir.appendingPathComponent("ten.bin")
+        try payload.write(to: url)
+        let resumeRoot = dir.appendingPathComponent("uploads", isDirectory: true)
+        let store = UploadResumeStore(root: resumeRoot)
+        let key = UploadResumeStore.key(fileURL: url, length: 10, parent: "gns://LIB", name: "ten.bin", existingDocId: nil)
+        let mtime = ((try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?
+            .timeIntervalSince1970) ?? 0
+        var saved = MultipartUploadState(key: key, filePath: url.path, fileSize: 10, fileModified: mtime,
+                                         parent: "gns://LIB", name: "ten.bin", existingDocId: nil,
+                                         uploadid: "u-saved", docid: "gns://LIB/NEW", rev: "r1",
+                                         chunkSize: 4, partCount: 3)
+        saved.etags["1"] = "etag-old"
+        saved.sizes["1"] = 4
+        store.save(saved)
+        StubURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/file/osuploadpart") {
+                let map: [String: [String]] = [
+                    "1": ["PUT", "https://up.test/part/1"],
+                    "2": ["PUT", "https://up.test/part/2"],
+                    "3": ["PUT", "https://up.test/part/3"],
+                ]
+                let data = try! JSONSerialization.data(withJSONObject: ["authrequests": map])
+                return StubResponse(status: 200, headers: [:], chunks: [data])
+            }
+            if path.hasSuffix("/file/oscompleteupload") { return Self.completeStub() }
+            if path.contains("/finalize") { return StubResponse(status: 200, headers: [:], chunks: []) }
+            if path.hasSuffix("/file/osendupload") { return StubResponse(status: 200, headers: [:], chunks: [Data("{}".utf8)]) }
+            if path.hasPrefix("/part/") {
+                let index = path.replacingOccurrences(of: "/part/", with: "")
+                return StubResponse(status: 200, headers: ["ETag": "etag-\(index)"], chunks: [])
+            }
+            return StubResponse(status: 500, headers: [:], chunks: [Data("unexpected".utf8)])
+        }
+        let (client, session) = makeStubClient(resumeRoot: resumeRoot)
+        defer { session.invalidateAndCancel() }
+        let uploaded = try await client.uploadChunked(parent: "gns://LIB", name: "ten.bin", existingDocId: nil,
+                                                      fileURL: url, length: 10, isCancelled: nil, progress: nil,
+                                                      chunkSize: 4, partBatchSize: 2, maxConcurrentParts: 1)
+        #expect(uploaded.docid == "gns://LIB/NEW")
+        let partPaths = StubURLProtocol.requests.compactMap { request -> String? in
+            let path = request.url?.path ?? ""
+            return path.hasPrefix("/part/") ? path : nil
+        }.sorted()
+        #expect(partPaths == ["/part/2", "/part/3"])
+        let initCalls = StubURLProtocol.requests.filter { ($0.url?.path ?? "").hasSuffix("/file/osinitmultiupload") }
+        #expect(initCalls.isEmpty)
+        #expect(store.load(key: key) == nil)
+    }
+
+    @Test func multipartUploadRestartsWhenSavedSessionExpired() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defer { StubURLProtocol.reset() }
+        let payload = Data("0123456789".utf8)
+        let url = dir.appendingPathComponent("ten.bin")
+        try payload.write(to: url)
+        let resumeRoot = dir.appendingPathComponent("uploads", isDirectory: true)
+        let store = UploadResumeStore(root: resumeRoot)
+        let key = UploadResumeStore.key(fileURL: url, length: 10, parent: "gns://LIB", name: "ten.bin", existingDocId: nil)
+        let mtime = ((try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?
+            .timeIntervalSince1970) ?? 0
+        var saved = MultipartUploadState(key: key, filePath: url.path, fileSize: 10, fileModified: mtime,
+                                         parent: "gns://LIB", name: "ten.bin", existingDocId: nil,
+                                         uploadid: "u-expired", docid: "gns://LIB/OLD", rev: "r0",
+                                         chunkSize: 4, partCount: 3)
+        saved.etags["1"] = "etag-old"
+        saved.sizes["1"] = 4
+        store.save(saved)
+        let signCalls = AttemptCounter()
+        StubURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/file/osinitmultiupload") {
+                return StubResponse(status: 200, headers: [:],
+                                    chunks: [Data(#"{"uploadid":"u-new","docid":"gns://LIB/NEW","rev":"r1"}"#.utf8)])
+            }
+            if path.hasSuffix("/file/osuploadpart") {
+                if signCalls.increment() == 1 {
+                    return StubResponse(status: 404, headers: [:], chunks: [Data("expired".utf8)])
+                }
+                let map: [String: [String]] = [
+                    "1": ["PUT", "https://up.test/part/1"],
+                    "2": ["PUT", "https://up.test/part/2"],
+                    "3": ["PUT", "https://up.test/part/3"],
+                ]
+                let data = try! JSONSerialization.data(withJSONObject: ["authrequests": map])
+                return StubResponse(status: 200, headers: [:], chunks: [data])
+            }
+            if path.hasSuffix("/file/oscompleteupload") { return Self.completeStub() }
+            if path.contains("/finalize") { return StubResponse(status: 200, headers: [:], chunks: []) }
+            if path.hasSuffix("/file/osendupload") { return StubResponse(status: 200, headers: [:], chunks: [Data("{}".utf8)]) }
+            if path.hasPrefix("/part/") {
+                let index = path.replacingOccurrences(of: "/part/", with: "")
+                return StubResponse(status: 200, headers: ["ETag": "etag-\(index)"], chunks: [])
+            }
+            return StubResponse(status: 404, headers: [:], chunks: [])
+        }
+        let (client, session) = makeStubClient(resumeRoot: resumeRoot)
+        defer { session.invalidateAndCancel() }
+        let uploaded = try await client.uploadChunked(parent: "gns://LIB", name: "ten.bin", existingDocId: nil,
+                                                      fileURL: url, length: 10, isCancelled: nil, progress: nil,
+                                                      chunkSize: 4, partBatchSize: 2, maxConcurrentParts: 1)
+        #expect(uploaded.docid == "gns://LIB/NEW")
+        let initCalls = StubURLProtocol.requests.filter { ($0.url?.path ?? "").hasSuffix("/file/osinitmultiupload") }
+        #expect(initCalls.count == 1)
+        let partRequests = StubURLProtocol.requests.filter { ($0.url?.path ?? "").hasPrefix("/part/") }
+        #expect(partRequests.count == 3)
+    }
+
+    @Test func multipartUploadCancellationAbortsAndDropsCheckpoint() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defer { StubURLProtocol.reset() }
+        let url = dir.appendingPathComponent("eight.bin")
+        try Data("01234567".utf8).write(to: url)
+        let resumeRoot = dir.appendingPathComponent("uploads", isDirectory: true)
+        StubURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/file/osinitmultiupload") {
+                return StubResponse(status: 200, headers: [:],
+                                    chunks: [Data(#"{"uploadid":"u1","docid":"gns://LIB/NEW","rev":"r1"}"#.utf8)])
+            }
+            if path.hasSuffix("/file/osabortmultiupload") {
+                return StubResponse(status: 200, headers: [:], chunks: [Data("{}".utf8)])
+            }
+            return StubResponse(status: 404, headers: [:], chunks: [])
+        }
+        let (client, session) = makeStubClient(resumeRoot: resumeRoot)
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await client.uploadChunked(parent: "gns://LIB", name: "eight.bin", existingDocId: nil,
+                                               fileURL: url, length: 8, isCancelled: { true }, progress: nil,
+                                               chunkSize: 4, partBatchSize: 2, maxConcurrentParts: 1)
+            Issue.record("expected cancellation")
+        } catch is CancellationError {
+            // expected
+        }
+        let key = UploadResumeStore.key(fileURL: url, length: 8, parent: "gns://LIB", name: "eight.bin", existingDocId: nil)
+        let store = UploadResumeStore(root: resumeRoot)
+        #expect(store.load(key: key) == nil)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let aborts = StubURLProtocol.requests.filter { ($0.url?.path ?? "").hasSuffix("/file/osabortmultiupload") }
+        #expect(aborts.count == 1)
+    }
+
     private func makeExpiredStubClient() -> (client: BHPanClient, session: URLSession) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
@@ -345,7 +543,7 @@ struct ResilienceTests {
         let auth = UserSession(server: "https://bhpan.test", account: "a", clientId: "c", clientSecret: "s",
                                redirectURI: "http://127.0.0.1:8765/callback", accessToken: "tok", refreshToken: "rt",
                                expiresAt: Date().addingTimeInterval(-60))
-        return (BHPanClient(session: auth, http: session), session)
+        return (BHPanClient(session: auth, http: session, resumeStore: Self.testResumeStore()), session)
     }
 
     @Test func refreshRejectionIsSessionExpired() async throws {
@@ -399,14 +597,20 @@ struct ResilienceTests {
         }
     }
 
-    private func makeStubClient() -> (client: BHPanClient, session: URLSession) {
+    private func makeStubClient(resumeRoot: URL? = nil) -> (client: BHPanClient, session: URLSession) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
         let session = URLSession(configuration: config)
         let auth = UserSession(server: "https://bhpan.test", account: "a", clientId: "c", clientSecret: "s",
                                redirectURI: "http://127.0.0.1:8765/callback", accessToken: "tok", refreshToken: "rt",
                                expiresAt: Date().addingTimeInterval(3600))
-        return (BHPanClient(session: auth, http: session), session)
+        let resume = resumeRoot.map { UploadResumeStore(root: $0) } ?? Self.testResumeStore()
+        return (BHPanClient(session: auth, http: session, resumeStore: resume), session)
+    }
+
+    private static func testResumeStore() -> UploadResumeStore {
+        UploadResumeStore(root: FileManager.default.temporaryDirectory
+            .appendingPathComponent("bhpan-test-uploads", isDirectory: true))
     }
 
     private func osdownloadStub(size: Int) -> StubResponse {

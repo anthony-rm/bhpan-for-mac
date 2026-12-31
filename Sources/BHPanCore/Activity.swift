@@ -40,11 +40,19 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
     public var updatedAt: Double?
     /// Failure reason, kept on the recent record so the UI can explain what went wrong.
     public var error: String?
+    /// Remote docid of the file/folder, for web links and conflict actions.
+    public var docid: String?
+    public var isDirectory: Bool?
+    /// App-side upload origin, so a failed upload can be retried from the history.
+    public var sourcePath: String?
+    public var targetParentDocid: String?
+    public var targetName: String?
 
     public init(id: String = UUID().uuidString, kind: TransferKind, name: String, size: Int64,
                 startedAt: Double = Date().timeIntervalSince1970, endedAt: Double? = nil, ok: Bool? = nil,
                 itemIdentifier: String? = nil, cancelled: Bool? = nil, bytesDone: Int64? = nil,
-                error: String? = nil) {
+                error: String? = nil, docid: String? = nil, isDirectory: Bool? = nil,
+                sourcePath: String? = nil, targetParentDocid: String? = nil, targetName: String? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
@@ -56,6 +64,11 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
         self.cancelled = cancelled
         self.bytesDone = bytesDone
         self.error = error
+        self.docid = docid
+        self.isDirectory = isDirectory
+        self.sourcePath = sourcePath
+        self.targetParentDocid = targetParentDocid
+        self.targetName = targetName
     }
 
     var lastActivityAt: Double { max(startedAt, updatedAt ?? startedAt) }
@@ -87,15 +100,19 @@ public final class ActivityStore: @unchecked Sendable {
         self.paths = paths
     }
 
-    public func begin(kind: TransferKind, name: String, size: Int64, identifier: String? = nil) -> String {
-        let record = TransferRecord(kind: kind, name: name, size: max(size, 0), itemIdentifier: identifier)
+    public func begin(kind: TransferKind, name: String, size: Int64, identifier: String? = nil,
+                      sourcePath: String? = nil, targetParentDocid: String? = nil,
+                      targetName: String? = nil, isDirectory: Bool? = nil) -> String {
+        let record = TransferRecord(kind: kind, name: name, size: max(size, 0), itemIdentifier: identifier,
+                                    isDirectory: isDirectory, sourcePath: sourcePath,
+                                    targetParentDocid: targetParentDocid, targetName: targetName)
         mutate { state in
             state.active.append(record)
         }
         return record.id
     }
 
-    public func end(_ id: String, ok: Bool, cancelled: Bool = false, error: String? = nil) {
+    public func end(_ id: String, ok: Bool, cancelled: Bool = false, error: String? = nil, docid: String? = nil) {
         mutate { state in
             guard let index = state.active.firstIndex(where: { $0.id == id }) else { return }
             var record = state.active.remove(at: index)
@@ -103,12 +120,17 @@ public final class ActivityStore: @unchecked Sendable {
             record.ok = ok
             record.cancelled = cancelled ? true : nil
             record.error = ok ? nil : error
+            if let docid, !docid.isEmpty { record.docid = docid }
             if ok, record.size > 0 { record.bytesDone = record.size }
             state.recent.insert(record, at: 0)
             if state.recent.count > Self.maxRecent {
                 state.recent = Array(state.recent.prefix(Self.maxRecent))
             }
         }
+    }
+
+    public func clearRecent() {
+        mutate { state in state.recent.removeAll() }
     }
 
     public func progress(_ id: String, done: Int64, total: Int64) {

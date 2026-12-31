@@ -73,6 +73,16 @@ final class AppModel: ObservableObject {
     @Published var searchHasMore = false
     @Published var lastCheckedAt = Date()
     @Published var flashTransfer: TransferRecord?
+    @Published var uploadQueue: [UploadQueueItem] = []
+    @Published var uploadQueuePaused = false
+    @Published var uploadDropTargeted = false
+    @Published var transferHistoryFilter: TransferHistoryFilter = .all
+    @Published var pendingConflictAction: PendingConflictAction?
+    @Published var conflictBusyID: String?
+    @Published var conflictMessage: String?
+    @Published var diagnostics: [DiagnosticResult] = []
+    @Published var runningDiagnostic: String?
+    @Published var lastRefreshMessage: String?
 
     let paths: BHPanPaths
     private let sessionStore: SessionStore
@@ -97,6 +107,9 @@ final class AppModel: ObservableObject {
     private var expiryNotifiedFor: Int?
     private var sessionRefreshFailed = false
     private var flashTask: Task<Void, Never>?
+    private var uploadQueueTask: Task<Void, Never>?
+    private var pendingNotificationRecords: [TransferRecord] = []
+    private var notificationFlushTask: Task<Void, Never>?
     private static let searchPageSize = 50
 
     var onStatusChange: (() -> Void)?
@@ -105,6 +118,8 @@ final class AppModel: ObservableObject {
     var onOnboardingFinished: (() -> Void)?
     var onVersionsRequested: ((String) -> Void)?
     var onShareRequested: ((String) -> Void)?
+    var onHotkeyConfigChanged: (() -> Void)?
+    var onQuickAction: (() -> Void)?
 
     init() {
         let paths = BHPanPaths.standard()
@@ -284,29 +299,85 @@ final class AppModel: ObservableObject {
     }
 
     private func notifyNewTransfers(_ recent: [TransferRecord]) {
+        var added = false
         for record in recent where !notifiedTransfers.contains(record.id) {
             notifiedTransfers.insert(record.id)
             guard record.endedAt != nil, record.cancelled != true else { continue }
-            let duration = (record.endedAt ?? record.startedAt) - record.startedAt
-            let long = duration >= 3 || record.size >= 4 * 1024 * 1024
-            if record.ok != true || long {
-                Self.postTransferNotification(record)
-            }
-            flashTransfer = record
-            onStatusChange?()
-            flashTask?.cancel()
-            let token = record.id
-            flashTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                guard !Task.isCancelled, let self else { return }
-                if self.flashTransfer?.id == token {
-                    self.flashTransfer = nil
-                    self.onStatusChange?()
-                }
+            pendingNotificationRecords.append(record)
+            added = true
+        }
+        guard added else { return }
+        if let latest = pendingNotificationRecords.last {
+            flash(latest)
+        }
+        scheduleNotificationFlush()
+    }
+
+    private func scheduleNotificationFlush() {
+        guard notificationFlushTask == nil else { return }
+        notificationFlushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.notificationFlushTask = nil
+            self.flushTransferNotifications()
+        }
+    }
+
+    private func flushTransferNotifications() {
+        let ended = pendingNotificationRecords
+        pendingNotificationRecords.removeAll()
+        guard !ended.isEmpty else { return }
+        if config.completionSound {
+            NSSound(named: NSSound.Name("Glass"))?.play()
+        }
+        if ended.count >= 2 {
+            postBatchNotification(ended)
+            return
+        }
+        let record = ended[0]
+        let duration = (record.endedAt ?? record.startedAt) - record.startedAt
+        let long = duration >= 3 || record.size >= 4 * 1024 * 1024
+        if record.ok != true || long {
+            Self.postTransferNotification(record)
+        }
+    }
+
+    private func flash(_ record: TransferRecord) {
+        flashTransfer = record
+        onStatusChange?()
+        flashTask?.cancel()
+        let token = record.id
+        flashTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if self.flashTransfer?.id == token {
+                self.flashTransfer = nil
+                self.onStatusChange?()
             }
         }
     }
 
+    private func postBatchNotification(_ ended: [TransferRecord]) {
+        let failures = ended.filter { $0.ok != true }
+        let totalBytes = ended.reduce(Int64(0)) { $0 + max($1.size, 0) }
+        let longest = ended.map { ($0.endedAt ?? $0.startedAt) - $0.startedAt }.max() ?? 0
+        guard !failures.isEmpty || totalBytes >= 4 * 1024 * 1024 || longest >= 3 else { return }
+        let noun = ended.first?.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+        let okCount = ended.count - failures.count
+        let title: String
+        if failures.isEmpty {
+            title = L10n.t("\(noun)完成 \(ended.count) 项", "\(ended.count) \(noun)s complete")
+        } else {
+            title = L10n.t("\(noun)完成 \(okCount) 项，失败 \(failures.count) 项",
+                           "\(okCount) \(noun)s complete, \(failures.count) failed")
+        }
+        var body = totalBytes > 0 ? Fmt.bytes(totalBytes) : ""
+        if let first = failures.first {
+            let detail = first.error ?? first.name
+            body = body.isEmpty ? detail : body + " — " + detail
+        }
+        Self.postLocalNotification(id: "batch-\(ended.first?.id ?? UUID().uuidString)", title: title, body: body)
+    }
     private static func postTransferNotification(_ record: TransferRecord) {
         let ok = record.ok == true
         let noun = record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
@@ -475,6 +546,13 @@ final class AppModel: ObservableObject {
     func logout() {
         syncTask?.cancel()
         syncTask = nil
+        uploadQueueTask?.cancel()
+        uploadQueueTask = nil
+        for item in uploadQueue where item.state == .uploading {
+            if let transfer = item.transferID { CancelRequestStore(paths: paths).request(transfer) }
+        }
+        uploadQueue.removeAll()
+        uploadQueuePaused = false
         let oldSession = session
         sessionStore.clear()
         session = nil
@@ -923,8 +1001,14 @@ final class AppModel: ObservableObject {
     }
 
     func retryTransfer(_ record: TransferRecord) {
-        guard record.kind == .download, let identifier = record.itemIdentifier, let manager = FinderLocation.manager else { return }
-        manager.requestDownloadForItem(withIdentifier: NSFileProviderItemIdentifier(identifier), requestedRange: nil) { _ in }
+        if record.kind == .download {
+            guard let identifier = record.itemIdentifier, let manager = FinderLocation.manager else { return }
+            manager.requestDownloadForItem(withIdentifier: NSFileProviderItemIdentifier(identifier), requestedRange: nil) { _ in }
+            return
+        }
+        guard let source = record.sourcePath, FileManager.default.fileExists(atPath: source) else { return }
+        enqueueUploads([URL(fileURLWithPath: source)], targetDocid: record.targetParentDocid,
+                       preferredName: record.targetName ?? record.name)
     }
 
     func cancelTransfer(_ record: TransferRecord) {
@@ -1056,7 +1140,7 @@ final class AppModel: ObservableObject {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK, !panel.urls.isEmpty {
-            uploadPaths(panel.urls)
+            enqueueUploads(panel.urls)
         }
     }
 
@@ -1067,80 +1151,498 @@ final class AppModel: ObservableObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
-            uploadPaths([url])
+            enqueueUploads([url])
         }
     }
 
     private func uploadPaths(_ urls: [URL]) {
-        guard let session else { return }
+        enqueueUploads(urls)
+    }
+
+    var uploadDestination: Library? {
+        if let id = config.uploadLibraryID, let match = libraries.first(where: { $0.id == id }) { return match }
+        return libraries.first(where: { $0.category == .personal }) ?? libraries.first
+    }
+
+    var pendingUploadCount: Int {
+        uploadQueue.filter { $0.state == .waiting }.count
+    }
+
+    var activeUploadQueueCount: Int {
+        uploadQueue.filter { $0.state == .uploading || $0.state == .waiting }.count
+    }
+
+    func setUploadDestination(_ libraryID: String?) {
+        config.uploadLibraryID = libraryID
+        try? configStore.save(config)
+        objectWillChange.send()
+    }
+
+    func enqueueUploads(_ urls: [URL], targetDocid: String? = nil, preferredName: String? = nil) {
+        guard session != nil, !urls.isEmpty else { return }
+        for url in urls {
+            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            let size = isDir ? 0 : ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0)
+            uploadQueue.append(UploadQueueItem(url: url, name: url.lastPathComponent, isDirectory: isDir,
+                                               size: size, targetDocid: targetDocid, preferredName: preferredName))
+        }
         updateStatus(L10n.t("上传中…", "Uploading…"))
-        let activityStore = self.activityStore
-        let cancelStore = CancelRequestStore(paths: paths)
-        Task { [weak self] in
-            guard let self else { return }
-            let api = self.client ?? BHPanClient(session: session, store: self.sessionStore)
-            self.client = api
-            var failure: String?
-            do {
-                let libraries = try await api.allLibraries()
-                guard let personal = libraries.first(where: { $0.category == .personal }) ?? libraries.first else { return }
-                for url in urls {
-                    let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                    let name = url.lastPathComponent
-                    let size = isDir ? 0 : ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0)
-                    let transfer = activityStore.begin(kind: .upload, name: name, size: size)
-                    let progress: @Sendable (Int64, Int64) -> Void = { done, total in
-                        activityStore.progress(transfer, done: done, total: total)
-                    }
-                    let isCancelled: @Sendable () async -> Bool = {
-                        cancelStore.isRequested(transfer) || Task.isCancelled
-                    }
-                    do {
-                        if isDir {
-                            _ = try await api.uploadDirectory(at: url, parentDocid: personal.id, progress: progress,
-                                                              isCancelled: isCancelled)
-                        } else {
-                            let unique = try await ShareLinkImporter.uniqueName(base: name, in: personal.id, api: api)
-                            _ = try await api.uploadCancellable(parent: personal.id, name: unique, existingDocId: nil,
-                                                                fileURL: url, length: size,
-                                                                isCancelled: isCancelled, progress: progress)
-                        }
-                        cancelStore.clear(transfer)
-                        activityStore.end(transfer, ok: true)
-                        FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
-                    } catch is CancellationError {
-                        cancelStore.clear(transfer)
-                        activityStore.end(transfer, ok: false, cancelled: true)
-                    } catch {
-                        cancelStore.clear(transfer)
-                        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                        activityStore.end(transfer, ok: false, error: message)
-                        failure = message
-                        self.lastError = message
-                        self.recordAPIError(error)
-                    }
-                }
-                FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
-                await self.refreshQuota()
-            } catch {
-                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                failure = message
-                self.lastError = message
-                self.recordAPIError(error)
-            }
-            self.updateStatus(failure ?? self.statusLine())
-            if failure == nil { self.lastError = nil }
-            self.onStatusChange?()
+        onStatusChange?()
+        startUploadQueue()
+    }
+
+    func startUploadQueue() {
+        guard uploadQueueTask == nil else { return }
+        uploadQueueTask = Task { [weak self] in
+            await self?.runUploadQueue()
         }
     }
 
-    func revealTransfer(_ record: TransferRecord) {
-        guard let identifier = record.itemIdentifier else { return }
-        Task {
-            if let url = await FinderLocation.visibleURL(for: identifier) {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+    private func runUploadQueue() async {
+        defer { uploadQueueTask = nil }
+        while !Task.isCancelled {
+            if uploadQueuePaused {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                continue
+            }
+            guard let id = uploadQueue.first(where: { $0.state == .waiting })?.id else { break }
+            await processUploadQueueItem(id: id)
+        }
+        updateStatus(lastError ?? statusLine())
+        onStatusChange?()
+    }
+
+    private func updateQueueItem(_ id: UUID, _ body: (inout UploadQueueItem) -> Void) {
+        guard let index = uploadQueue.firstIndex(where: { $0.id == id }) else { return }
+        body(&uploadQueue[index])
+    }
+
+    private func processUploadQueueItem(id: UUID) async {
+        guard let index = uploadQueue.firstIndex(where: { $0.id == id }), let session else { return }
+        let item = uploadQueue[index]
+        guard FileManager.default.fileExists(atPath: item.url.path) else {
+            updateQueueItem(id) { $0.state = .failed(L10n.t("源文件不存在", "Source file no longer exists")) }
+            return
+        }
+        let api = client ?? BHPanClient(session: session, store: sessionStore)
+        client = api
+        do {
+            var parentDocid = item.targetDocid
+            if parentDocid == nil {
+                if libraries.isEmpty { libraries = try await api.allLibraries() }
+                guard let destination = uploadDestination else {
+                    updateQueueItem(id) { $0.state = .failed(L10n.t("未找到文档库", "No library available")) }
+                    return
+                }
+                parentDocid = destination.id
+            }
+            guard let parent = parentDocid else { return }
+            updateQueueItem(id) { $0.state = .uploading; $0.bytesDone = 0; $0.docid = nil }
+            let transfer = activityStore.begin(kind: .upload, name: item.name, size: item.size,
+                                               sourcePath: item.url.path, targetParentDocid: parent,
+                                               targetName: item.preferredName ?? item.name,
+                                               isDirectory: item.isDirectory)
+            updateQueueItem(id) { $0.transferID = transfer }
+            let queueID = id
+            let store = activityStore
+            let cancelStore = CancelRequestStore(paths: paths)
+            let progress: @Sendable (Int64, Int64) -> Void = { done, total in
+                store.progress(transfer, done: done, total: total)
+                Task { @MainActor [weak self] in
+                    self?.updateQueueItem(queueID) { $0.bytesDone = done }
+                }
+            }
+            let isCancelled: @Sendable () async -> Bool = {
+                cancelStore.isRequested(transfer) || Task.isCancelled
+            }
+            do {
+                var uploadedDocid = ""
+                if item.isDirectory {
+                    uploadedDocid = try await api.uploadDirectory(at: item.url, parentDocid: parent,
+                                                                  progress: progress, isCancelled: isCancelled)
+                } else {
+                    let base = item.preferredName ?? item.name
+                    let unique = try await ShareLinkImporter.uniqueName(base: base, in: parent, api: api)
+                    let uploaded = try await api.uploadCancellable(parent: parent, name: unique, existingDocId: nil,
+                                                                   fileURL: item.url, length: item.size,
+                                                                   isCancelled: isCancelled, progress: progress)
+                    uploadedDocid = uploaded.docid
+                }
+                cancelStore.clear(transfer)
+                store.end(transfer, ok: true, docid: uploadedDocid)
+                updateQueueItem(id) {
+                    $0.state = .done
+                    $0.docid = uploadedDocid
+                    $0.transferID = nil
+                    if !item.isDirectory, item.size > 0 { $0.bytesDone = item.size }
+                }
+                FinderLocation.signalChange(extra: [parent, FinderIdentifiers.stableIdentifier(forDocid: parent)])
+            } catch is CancellationError {
+                cancelStore.clear(transfer)
+                store.end(transfer, ok: false, cancelled: true)
+                updateQueueItem(id) { $0.state = .cancelled; $0.transferID = nil }
+            } catch {
+                cancelStore.clear(transfer)
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                store.end(transfer, ok: false, error: message)
+                updateQueueItem(id) { $0.state = .failed(message); $0.transferID = nil }
+                lastError = message
+                recordAPIError(error)
+            }
+            await refreshQuota()
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            updateQueueItem(id) { $0.state = .failed(message) }
+            lastError = message
+            recordAPIError(error)
+        }
+    }
+
+    func cancelQueueItem(_ id: UUID) {
+        guard let item = uploadQueue.first(where: { $0.id == id }) else { return }
+        switch item.state {
+        case .uploading:
+            if let transfer = item.transferID { CancelRequestStore(paths: paths).request(transfer) }
+        case .waiting:
+            updateQueueItem(id) { $0.state = .cancelled }
+        default:
+            break
+        }
+    }
+
+    func retryQueueItem(_ id: UUID) {
+        updateQueueItem(id) {
+            if $0.state.isFinished {
+                $0.state = .waiting
+                $0.bytesDone = 0
+                $0.transferID = nil
+                $0.docid = nil
             }
         }
+        startUploadQueue()
+    }
+
+    func removeQueueItem(_ id: UUID) {
+        if let item = uploadQueue.first(where: { $0.id == id }), item.state == .uploading, let transfer = item.transferID {
+            CancelRequestStore(paths: paths).request(transfer)
+        }
+        uploadQueue.removeAll { $0.id == id }
+    }
+
+    func moveQueueItem(_ id: UUID, up: Bool) {
+        guard let index = uploadQueue.firstIndex(where: { $0.id == id }) else { return }
+        let target = up ? index - 1 : index + 1
+        guard uploadQueue.indices.contains(target),
+              uploadQueue[index].state == .waiting, uploadQueue[target].state == .waiting else { return }
+        uploadQueue.swapAt(index, target)
+    }
+
+    func clearFinishedQueueItems() {
+        uploadQueue.removeAll { $0.state.isFinished }
+    }
+
+    func toggleUploadQueuePause() {
+        uploadQueuePaused.toggle()
+        if !uploadQueuePaused { startUploadQueue() }
+        onStatusChange?()
+    }
+
+    func revealTransfer(_ record: TransferRecord) {
+        Task {
+            if let identifier = record.itemIdentifier, let url = await FinderLocation.visibleURL(for: identifier) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return
+            }
+            if let docid = record.docid, let url = await localURL(forDocid: docid) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return
+            }
+            openTransferWeb(record)
+        }
+    }
+
+    func openTransferWeb(_ record: TransferRecord) {
+        guard let docid = record.docid else { return }
+        let server = session?.server ?? AuthFlow.defaultServer
+        if let url = WebURL.item(docid: docid, isDir: record.isDirectory ?? false, server: server) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func canRetryTransfer(_ record: TransferRecord) -> Bool {
+        if record.kind == .download { return record.itemIdentifier != nil }
+        guard let source = record.sourcePath else { return false }
+        return FileManager.default.fileExists(atPath: source)
+    }
+
+    func clearTransferHistory() {
+        activityStore.clearRecent()
+        activity = activityStore.snapshot()
+        onStatusChange?()
+    }
+
+    // MARK: - Conflict copies
+
+    func requestConflictAction(_ record: FinderItemRecord, kind: ConflictActionKind) {
+        pendingConflictAction = PendingConflictAction(record: record, kind: kind)
+    }
+
+    func performConflictAction(_ action: PendingConflictAction) async {
+        switch action.kind {
+        case .deleteCopy: await deleteConflictCopy(action.record)
+        case .replaceOriginal: await replaceOriginalWithConflictCopy(action.record)
+        }
+    }
+
+    private func deleteConflictCopy(_ record: FinderItemRecord) async {
+        guard let session else { return }
+        conflictBusyID = record.id
+        conflictMessage = nil
+        defer { conflictBusyID = nil }
+        let api = client ?? BHPanClient(session: session, store: sessionStore)
+        client = api
+        do {
+            try await api.deleteFile(docid: record.docid)
+            await metadataIndex.reloadIfChanged()
+            await metadataIndex.removeSubtree(record.id)
+            await metadataIndex.save()
+            if !record.parentId.isEmpty { FinderLocation.signalChange(extra: [record.parentId]) }
+            await refreshOfflineStats()
+            conflictMessage = L10n.t("已删除副本 \(record.name)", "Deleted copy \(record.name)")
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            conflictMessage = message
+            lastError = message
+            recordAPIError(error)
+        }
+    }
+
+    private func replaceOriginalWithConflictCopy(_ record: FinderItemRecord) async {
+        guard let session, let originalName = PathRules.originalName(fromConflict: record.name) else { return }
+        conflictBusyID = record.id
+        conflictMessage = nil
+        defer { conflictBusyID = nil }
+        let api = client ?? BHPanClient(session: session, store: sessionStore)
+        client = api
+        await metadataIndex.reloadIfChanged()
+        let siblings = await metadataIndex.children(of: record.parentId)
+        guard let original = siblings.first(where: { $0.name == originalName && !$0.isDir }) else {
+            conflictMessage = L10n.t("未找到原文件 \(originalName)", "Original file \(originalName) not found")
+            return
+        }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: paths.tempDir, withIntermediateDirectories: true)
+        let tmp = paths.tempDir.appendingPathComponent("conflict-replace-\(UUID().uuidString)-\(originalName)")
+        defer { try? fm.removeItem(at: tmp) }
+        let store = activityStore
+        let download = store.begin(kind: .download, name: originalName, size: original.size)
+        let downloaded: Int64
+        do {
+            downloaded = try await api.downloadCancellable(docid: record.docid, to: tmp, isCancelled: nil,
+                                                           progress: { done, total in
+                store.progress(download, done: done, total: total)
+            })
+            store.end(download, ok: true, docid: record.docid)
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            store.end(download, ok: false, error: message)
+            conflictMessage = message
+            lastError = message
+            recordAPIError(error)
+            return
+        }
+        let upload = store.begin(kind: .upload, name: originalName, size: downloaded, sourcePath: tmp.path)
+        do {
+            let uploaded = try await api.uploadCancellable(parent: record.parentId, name: originalName,
+                                                           existingDocId: original.docid, fileURL: tmp,
+                                                           length: downloaded, isCancelled: nil,
+                                                           progress: { done, total in
+                store.progress(upload, done: done, total: total)
+            })
+            store.end(upload, ok: true, docid: uploaded.docid)
+            try await api.deleteFile(docid: record.docid)
+            var updated = original
+            updated.rev = uploaded.rev
+            updated.size = uploaded.size
+            updated.modified = Date().timeIntervalSince1970
+            await metadataIndex.removeSubtree(record.id)
+            await metadataIndex.set([updated])
+            await metadataIndex.save()
+            if !record.parentId.isEmpty { FinderLocation.signalChange(extra: [record.parentId]) }
+            await refreshOfflineStats()
+            conflictMessage = L10n.t("已用副本替换 \(originalName)", "Replaced \(originalName) with the copy")
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            store.end(upload, ok: false, error: message)
+            conflictMessage = message
+            lastError = message
+            recordAPIError(error)
+        }
+    }
+
+    func revealConflictPair(_ record: FinderItemRecord) {
+        Task {
+            var urls: [URL] = []
+            if let copyURL = await FinderLocation.visibleURL(for: record.id) { urls.append(copyURL) }
+            if let originalName = PathRules.originalName(fromConflict: record.name) {
+                await metadataIndex.reloadIfChanged()
+                let siblings = await metadataIndex.children(of: record.parentId)
+                if let original = siblings.first(where: { $0.name == originalName }),
+                   let url = await FinderLocation.visibleURL(for: original.id) {
+                    urls.append(url)
+                }
+            }
+            if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+        }
+    }
+
+    // MARK: - Diagnostics & sync
+
+    private func appendDiagnostic(title: String, ok: Bool, detail: String) {
+        diagnostics.insert(DiagnosticResult(title: title, ok: ok, detail: detail), at: 0)
+        if diagnostics.count > 8 { diagnostics = Array(diagnostics.prefix(8)) }
+    }
+
+    func runConnectionTest() {
+        guard let session else { return }
+        runningDiagnostic = L10n.t("连接测试", "Connection test")
+        Task {
+            defer { runningDiagnostic = nil }
+            let started = Date()
+            let api = BHPanClient(session: session, store: sessionStore)
+            do {
+                let quota = try await api.quota()
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                appendDiagnostic(title: L10n.t("连接", "Connection"), ok: true,
+                                 detail: "\(ms) ms · \(Fmt.bytes(quota.used)) / \(Fmt.bytes(quota.allocated))")
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                appendDiagnostic(title: L10n.t("连接", "Connection"), ok: false, detail: message)
+                recordAPIError(error)
+            }
+        }
+    }
+
+    func runUploadDiagnostic() {
+        guard let session else { return }
+        runningDiagnostic = L10n.t("上传测试", "Upload test")
+        Task {
+            defer { runningDiagnostic = nil }
+            let api = client ?? BHPanClient(session: session, store: sessionStore)
+            client = api
+            let fm = FileManager.default
+            let tmp = paths.tempDir.appendingPathComponent("bhpan-diagnostic-\(UUID().uuidString).bin")
+            do {
+                try fm.createDirectory(at: paths.tempDir, withIntermediateDirectories: true)
+                let payload = Data(repeating: 0x5A, count: 1024 * 1024)
+                try payload.write(to: tmp)
+                if libraries.isEmpty { libraries = try await api.allLibraries() }
+                guard let destination = uploadDestination else {
+                    throw APIError(status: 0, code: nil, message: L10n.t("未找到文档库", "No library available"))
+                }
+                let name = "bhpan-diagnostic-\(UUID().uuidString.prefix(8)).bin"
+                let started = Date()
+                let uploaded = try await api.uploadCancellable(parent: destination.id, name: name,
+                                                               existingDocId: nil, fileURL: tmp,
+                                                               length: Int64(payload.count), isCancelled: nil)
+                let elapsed = Date().timeIntervalSince(started)
+                var cleanup = ""
+                do {
+                    try await api.deleteFile(docid: uploaded.docid)
+                } catch {
+                    cleanup = " · " + L10n.t("清理失败", "cleanup failed")
+                }
+                try? fm.removeItem(at: tmp)
+                appendDiagnostic(title: L10n.t("上传 1 MB", "1 MB upload"), ok: true,
+                                 detail: String(format: "%.1f s", elapsed) + " · " + Fmt.bytes(Int64(payload.count)) + cleanup)
+            } catch {
+                try? fm.removeItem(at: tmp)
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                appendDiagnostic(title: L10n.t("上传 1 MB", "1 MB upload"), ok: false, detail: message)
+                recordAPIError(error)
+            }
+        }
+    }
+
+    func runExtensionDiagnostic() {
+        runningDiagnostic = L10n.t("Finder 扩展", "Finder extension")
+        Task {
+            defer { runningDiagnostic = nil }
+            let probed = await FinderLocation.probeEnabled()
+            let root = await FinderLocation.rootURL()
+            var parts: [String] = []
+            parts.append(L10n.t("偏好: \(FinderLocation.isEnabled() ? "开" : "关")",
+                                "plist: \(FinderLocation.isEnabled() ? "on" : "off")"))
+            parts.append(L10n.t("探测: \(probed.map { $0 ? "可用" : "不可用" } ?? "未知")",
+                                "probe: \(probed.map { $0 ? "ok" : "disabled" } ?? "unknown")"))
+            parts.append(root != nil ? L10n.t("挂载: 可访问", "mount: reachable") : L10n.t("挂载: 不可访问", "mount: unreachable"))
+            if let sidebar = sidebarCloudStorageVisible {
+                parts.append(L10n.t("侧边栏: \(sidebar ? "开" : "关")", "Cloud Storage sidebar: \(sidebar ? "on" : "off")"))
+            }
+            appendDiagnostic(title: L10n.t("Finder 扩展", "Finder extension"),
+                             ok: probed == true && root != nil,
+                             detail: parts.joined(separator: " · "))
+        }
+    }
+
+    func downloadSearchResult(_ result: SearchResult) {
+        guard !result.isDir, let session else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = result.name
+        panel.canCreateDirectories = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        Task {
+            let api = client ?? BHPanClient(session: session, store: sessionStore)
+            client = api
+            let store = activityStore
+            let transfer = store.begin(kind: .download, name: result.name, size: result.size)
+            do {
+                _ = try await api.downloadCancellable(docid: result.docid, to: destination, isCancelled: nil,
+                                                      progress: { done, total in
+                    store.progress(transfer, done: done, total: total)
+                })
+                store.end(transfer, ok: true, docid: result.docid)
+                updateStatus(L10n.t("已下载 \(result.name)", "Downloaded \(result.name)"))
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                store.end(transfer, ok: false, error: message)
+                lastError = message
+                updateStatus(message)
+                recordAPIError(error)
+            }
+        }
+    }
+
+    func refreshEverythingNow() async {
+        refreshDomainStatus()
+        refreshExtensionState()
+        signalFinderRefresh()
+        await refreshQuota()
+        await refreshCacheStats()
+        await refreshOwnLinks()
+        refreshDiskSpace()
+        await metadataIndex.reloadIfChanged()
+        await refreshOfflineStats()
+        lastCheckedAt = Date()
+        lastRefreshMessage = L10n.t("已检查 · \(Fmt.clock(lastCheckedAt))", "Checked · \(Fmt.clock(lastCheckedAt))")
+    }
+
+    func refreshEverythingNowTask() {
+        Task { [weak self] in await self?.refreshEverythingNow() }
+    }
+
+    func setHotkey(_ value: String) {
+        config.hotkey = value
+        try? configStore.save(config)
+        onHotkeyConfigChanged?()
+        objectWillChange.send()
+    }
+
+    func setCompletionSound(_ enabled: Bool) {
+        config.completionSound = enabled
+        try? configStore.save(config)
+        objectWillChange.send()
     }
 
     // MARK: - Diagnostics & conflict copies
@@ -1176,6 +1678,11 @@ final class AppModel: ObservableObject {
             lines.append("session: none")
         }
         lines.append("config: mirrorEnabled=\(config.mirrorEnabled) syncInterval=\(config.syncIntervalSeconds)")
+        lines.append("config: hotkey=\(config.hotkey) completionSound=\(config.completionSound) uploadLibrary=\(config.uploadLibraryID ?? "personal")")
+        lines.append("uploadQueue: waiting=\(pendingUploadCount) total=\(uploadQueue.count) paused=\(uploadQueuePaused)")
+        for result in diagnostics.prefix(5) {
+            lines.append("diagnostic: \(result.ok ? "ok" : "fail") \(result.title): \(result.detail)")
+        }
         if let quota { lines.append("quota: used=\(quota.used) allocated=\(quota.allocated)") }
         if let stats = cacheStats {
             lines.append("cache: records=\(stats.records) files=\(stats.files) downloadedFiles=\(stats.downloadedFiles) downloadedBytes=\(stats.downloadedBytes) metadataBytes=\(stats.metadataBytes)")

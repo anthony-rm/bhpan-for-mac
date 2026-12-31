@@ -498,7 +498,7 @@ actor FileProviderBackend {
             throw error
         }
         CancelRequestStore(paths: paths).clear(transfer)
-        activity.end(transfer, ok: true)
+        activity.end(transfer, ok: true, docid: record.docid)
         var fresh = record
         if let attrs = try? FileManager.default.attributesOfItem(atPath: tmp.path),
            let size = (attrs[.size] as? NSNumber)?.int64Value {
@@ -606,7 +606,7 @@ actor FileProviderBackend {
             throw error
         }
         CancelRequestStore(paths: paths).clear(transfer)
-        activity.end(transfer, ok: true)
+        activity.end(transfer, ok: true, docid: uploaded.docid)
         var record = FinderItemRecord(id: FinderIdentifiers.stableIdentifier(forDocid: uploaded.docid), parentId: parentId,
                                       docid: uploaded.docid, name: name, isDir: false, size: uploaded.size,
                                       rev: uploaded.rev, modified: Date().timeIntervalSince1970, kind: .file)
@@ -615,6 +615,13 @@ actor FileProviderBackend {
         await index.set([record])
         await index.save()
         return record
+    }
+
+    private func outcomeDocid(_ outcome: ConflictUploadOutcome) -> String {
+        switch outcome {
+        case .overwritten(let uploaded): return uploaded.docid
+        case .conflictCopy(let uploaded, _): return uploaded.docid
+        }
     }
 
     func modify(identifier: String, name: String?, parentId: String?, contentsURL: URL?,
@@ -679,7 +686,7 @@ actor FileProviderBackend {
                 throw error
             }
             CancelRequestStore(paths: paths).clear(transfer)
-            activity.end(transfer, ok: true)
+            activity.end(transfer, ok: true, docid: outcomeDocid(outcome))
             switch outcome {
             case .overwritten(let uploaded):
                 record.rev = uploaded.rev

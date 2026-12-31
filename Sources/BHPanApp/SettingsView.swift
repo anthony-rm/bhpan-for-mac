@@ -40,19 +40,37 @@ struct SettingsView: View {
             .padding(.top, DesignSpacing.chromeTop)
             .padding(.horizontal, DesignSpacing.windowEdge)
             .padding(.bottom, DesignSpacing.windowBottom)
+            if model.uploadDropTargeted {
+                RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
+                    .strokeBorder(AppTheme.brand, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .background(AppTheme.brand.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous))
+                    .overlay(alignment: .center) {
+                        VStack(spacing: DesignSpacing.base) {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 30))
+                                .foregroundStyle(AppTheme.brand)
+                            Text(L10n.t("松开以上传到 \(model.uploadDestination?.name ?? "个人文档库")",
+                                        "Drop to upload to \(model.uploadDestination?.name ?? "Personal")"))
+                                .font(.headline)
+                        }
+                    }
+                    .padding(DesignSpacing.windowEdge)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(minWidth: 900, minHeight: 620)
         .tint(AppTheme.brand)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard model.session != nil, !urls.isEmpty else { return false }
+            model.enqueueUploads(urls)
+            return true
+        } isTargeted: { targeted in
+            model.uploadDropTargeted = targeted
+        }
         .onAppear {
-            model.refreshDomainStatus()
             model.refreshShareLinks()
-            model.refreshExtensionState()
-            Task {
-                await model.refreshQuota()
-                await model.refreshCacheStats()
-                await model.refreshOwnLinks()
-                model.refreshDiskSpace()
-            }
+            Task { await model.refreshEverythingNow() }
         }
         .alert(L10n.t("取消分享链接？", "Revoke share link?"),
                isPresented: Binding(get: { model.pendingRevokeOwnLink != nil }, set: { if !$0 { model.pendingRevokeOwnLink = nil } }),
@@ -65,6 +83,43 @@ struct SettingsView: View {
         } message: { link in
             Text(ownLinkTitle(link))
         }
+        .alert(conflictAlertTitle, isPresented: Binding(get: { model.pendingConflictAction != nil },
+                                                         set: { if !$0 { model.pendingConflictAction = nil } }),
+               presenting: model.pendingConflictAction) { action in
+            Button(conflictConfirmLabel(action),
+                   role: action.kind == .replaceOriginal ? nil : .destructive) {
+                model.pendingConflictAction = nil
+                Task { await model.performConflictAction(action) }
+            }
+            Button(L10n.t("取消", "Cancel"), role: .cancel) {
+                model.pendingConflictAction = nil
+            }
+        } message: { action in
+            Text(conflictAlertMessage(action))
+        }
+    }
+
+    private var conflictAlertTitle: String {
+        guard let action = model.pendingConflictAction else { return "" }
+        return action.kind == .replaceOriginal
+            ? L10n.t("替换原文件？", "Replace the original?")
+            : L10n.t("删除冲突副本？", "Delete the conflict copy?")
+    }
+
+    private func conflictConfirmLabel(_ action: PendingConflictAction) -> String {
+        action.kind == .replaceOriginal
+            ? L10n.t("替换原文件", "Replace Original")
+            : L10n.t("删除副本", "Delete Copy")
+    }
+
+    private func conflictAlertMessage(_ action: PendingConflictAction) -> String {
+        let original = PathRules.originalName(fromConflict: action.record.name) ?? action.record.name
+        if action.kind == .replaceOriginal {
+            return L10n.t("副本 \(action.record.name) 的内容将覆盖云端的 \(original)，随后副本会被删除。",
+                          "The copy \(action.record.name) will overwrite \(original) on the drive, then the copy will be deleted.")
+        }
+        return L10n.t("云端副本 \(action.record.name) 将被删除，原文件 \(original) 保持不变。",
+                      "The drive copy \(action.record.name) will be deleted; \(original) stays unchanged.")
     }
 
     // MARK: - Sidebar
@@ -160,14 +215,20 @@ struct SettingsView: View {
     @ViewBuilder private var headerTrailing: some View {
         switch model.settingsSection {
         case .overview:
-            Button {
-                refreshOverview()
-            } label: {
-                Image(systemName: "arrow.clockwise")
+            HStack(spacing: DesignSpacing.base) {
+                if let message = model.lastRefreshMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Button {
+                    Task { await model.refreshEverythingNow() }
+                } label: {
+                    Label(L10n.t("立即同步", "Sync Now"), systemImage: "arrow.clockwise")
+                }
+                .nativeButton()
+                .controlSize(.small)
             }
-            .nativeIconButton()
-            .controlSize(.small)
-            .help(L10n.t("刷新", "Refresh"))
         case .transfers:
             if !model.activity.active.isEmpty {
                 StatusPill(text: L10n.t("正在传输 \(model.activity.active.count) 项", "\(model.activity.active.count) transferring"),
@@ -202,18 +263,6 @@ struct SettingsView: View {
             offlineContent
         case .advanced:
             advancedContent
-        }
-    }
-
-    private func refreshOverview() {
-        model.refreshDomainStatus()
-        model.refreshExtensionState()
-        model.signalFinderRefresh()
-        Task {
-            await model.refreshQuota()
-            await model.refreshCacheStats()
-            await model.refreshOwnLinks()
-            model.refreshDiskSpace()
         }
     }
 
@@ -275,6 +324,7 @@ struct SettingsView: View {
         .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
+        .animation(.easeOut(duration: 0.2), value: model.activity.recent.first?.id)
     }
 
     @ViewBuilder private var accountStatusPill: some View {
@@ -283,6 +333,10 @@ struct SettingsView: View {
                 StatusPill(text: L10n.t("正在传输 \(model.activity.active.count) 项",
                                         "\(model.activity.active.count) transferring"),
                            color: AppTheme.brand)
+            } else if model.pendingUploadCount > 0 {
+                StatusPill(text: L10n.t("\(model.pendingUploadCount) 项等待发送",
+                                        "\(model.pendingUploadCount) waiting"),
+                           color: AppTheme.warn)
             } else if model.sessionExpired {
                 StatusPill(text: L10n.t("登录已过期", "Session expired"), color: AppTheme.warn)
             } else if model.lastError != nil {
@@ -305,7 +359,37 @@ struct SettingsView: View {
             Text("\(transferStateText(record)) · \(record.name)")
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Spacer(minLength: DesignSpacing.base)
+            Spacer(minLength: DesignSpacing.tight)
+            if record.itemIdentifier != nil || record.docid != nil {
+                Button {
+                    model.revealTransfer(record)
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .nativeIconButton()
+                .controlSize(.small)
+                .help(L10n.t("在 Finder 中显示", "Reveal in Finder"))
+            }
+            if record.docid != nil {
+                Button {
+                    model.openTransferWeb(record)
+                } label: {
+                    Image(systemName: "globe")
+                }
+                .nativeIconButton()
+                .controlSize(.small)
+                .help(L10n.t("在网页中打开", "Open in Web"))
+            }
+            if !ok && !cancelled && model.canRetryTransfer(record) {
+                Button {
+                    model.retryTransfer(record)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .nativeIconButton()
+                .controlSize(.small)
+                .help(L10n.t("重试", "Retry"))
+            }
             Text(Fmt.relative(record.endedDate ?? record.startedDate))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -437,9 +521,11 @@ struct SettingsView: View {
 
     private var transfersContent: some View {
         let active = model.activity.active
-        let recent = Array(model.activity.recent.prefix(10))
+        let filteredRecent = model.activity.recent.filter { model.transferHistoryFilter.matches($0) }
+        let recent = Array(filteredRecent.prefix(20))
         return VStack(alignment: .leading, spacing: DesignSpacing.wide) {
-            if active.isEmpty && recent.isEmpty {
+            uploadCard
+            if active.isEmpty && model.activity.recent.isEmpty && model.conflictCopies.isEmpty {
                 EmptyState(systemName: "checkmark.circle",
                            title: L10n.t("全部已是最新", "Everything is up to date"))
                     .frame(maxWidth: .infinity)
@@ -466,19 +552,42 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .nativeGlassCard(cornerRadius: DesignRadius.card)
                 }
-                if !recent.isEmpty {
+                if !model.activity.recent.isEmpty {
                     VStack(alignment: .leading, spacing: DesignSpacing.medium) {
                         HStack(spacing: DesignSpacing.base) {
                             Text(L10n.t("最近传输", "Recent"))
                                 .font(.headline)
-                            CountBadge(text: "\(recent.count)")
+                            CountBadge(text: "\(filteredRecent.count)")
                             Spacer()
+                            Picker("", selection: $model.transferHistoryFilter) {
+                                ForEach(TransferHistoryFilter.allCases) { filter in
+                                    Text(filter.title).tag(filter)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(width: 260)
+                            Button {
+                                model.clearTransferHistory()
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .nativeIconButton()
+                            .controlSize(.small)
+                            .help(L10n.t("清空历史", "Clear history"))
                         }
-                        VStack(spacing: 0) {
-                            ForEach(Array(recent.enumerated()), id: \.element.id) { index, record in
-                                recentTransferRow(record)
-                                if index < recent.count - 1 {
-                                    Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                        if recent.isEmpty {
+                            Text(L10n.t("没有匹配的记录", "No matching transfers"))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, DesignSpacing.base)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(recent.enumerated()), id: \.element.id) { index, record in
+                                    recentTransferRow(record)
+                                    if index < recent.count - 1 {
+                                        Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                                    }
                                 }
                             }
                         }
@@ -488,9 +597,206 @@ struct SettingsView: View {
                     .nativeGlassCard(cornerRadius: DesignRadius.card)
                 }
             }
-            if !model.conflictCopies.isEmpty {
+            if !model.conflictCopies.isEmpty || model.conflictMessage != nil {
                 conflictCopiesCard
             }
+        }
+    }
+
+    private var uploadCard: some View {
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "arrow.up.circle.fill", tint: AppTheme.good, size: DesignSize.headerTile)
+                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                    Text(L10n.t("发送文件", "Send files"))
+                        .font(.headline)
+                    HStack(spacing: DesignSpacing.compact) {
+                        Text(L10n.t("目标", "To"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if model.libraries.isEmpty {
+                            Text(L10n.t("未找到文档库", "No library available"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Picker("", selection: Binding(get: { model.uploadDestination?.id },
+                                                           set: { model.setUploadDestination($0) })) {
+                                ForEach(model.libraries) { library in
+                                    Text("\(library.category.folderName) · \(library.name)").tag(Optional(library.id))
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: 280, alignment: .leading)
+                        }
+                    }
+                }
+                Spacer(minLength: DesignSpacing.base)
+                Button(L10n.t("选择文件…", "Files…")) {
+                    model.chooseAndUpload()
+                }
+                .nativeButton()
+                Button(L10n.t("选择文件夹…", "Folder…")) {
+                    model.chooseAndUploadFolder()
+                }
+                .nativeButton()
+            }
+            if !model.uploadQueue.isEmpty {
+                HStack(spacing: DesignSpacing.base) {
+                    Text(L10n.t("发送队列", "Upload queue"))
+                        .font(.subheadline.weight(.semibold))
+                    CountBadge(text: "\(model.uploadQueue.count)")
+                    if model.uploadQueuePaused {
+                        StatusPill(text: L10n.t("已暂停", "Paused"), color: AppTheme.warn)
+                    }
+                    Spacer()
+                    Button {
+                        model.toggleUploadQueuePause()
+                    } label: {
+                        Label(model.uploadQueuePaused ? L10n.t("继续", "Resume") : L10n.t("暂停", "Pause"),
+                              systemImage: model.uploadQueuePaused ? "play.fill" : "pause.fill")
+                    }
+                    .nativeButton()
+                    .controlSize(.small)
+                    .disabled(model.pendingUploadCount == 0 && !model.uploadQueuePaused)
+                    if model.uploadQueue.contains(where: { $0.state.isFinished }) {
+                        Button(L10n.t("清除已完成", "Clear finished")) {
+                            model.clearFinishedQueueItems()
+                        }
+                        .nativeButton()
+                        .controlSize(.small)
+                    }
+                }
+                VStack(spacing: 0) {
+                    ForEach(Array(model.uploadQueue.enumerated()), id: \.element.id) { index, item in
+                        uploadQueueRow(item)
+                        if index < model.uploadQueue.count - 1 {
+                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(DesignSpacing.wide)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
+        .animation(.easeOut(duration: 0.2), value: model.uploadQueue)
+    }
+
+    private func uploadQueueRow(_ item: UploadQueueItem) -> some View {
+        let waiting = item.state == .waiting
+        return HStack(spacing: DesignSpacing.base) {
+            Image(systemName: queueIcon(item.state))
+                .font(.system(size: DesignSize.glyphMedium))
+                .foregroundStyle(queueColor(item.state))
+                .frame(width: DesignSize.rowIcon)
+            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                Text(item.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: DesignSpacing.compact) {
+                    Text(queueStateText(item))
+                        .foregroundStyle(queueStateIsError(item.state) ? DesignPalette.danger : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if item.size > 0 {
+                        Text("· \(Fmt.bytes(item.size))")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                .font(.caption)
+                if item.state == .uploading, item.size > 0 {
+                    ProgressView(value: min(Double(item.bytesDone), Double(item.size)), total: Double(item.size))
+                        .progressViewStyle(.linear)
+                        .frame(maxWidth: 240)
+                }
+            }
+            Spacer(minLength: DesignSpacing.base)
+            if waiting {
+                Button {
+                    model.moveQueueItem(item.id, up: true)
+                } label: {
+                    Image(systemName: "arrow.up")
+                }
+                .nativeIconButton()
+                .controlSize(.small)
+                .help(L10n.t("上移", "Move up"))
+                Button {
+                    model.moveQueueItem(item.id, up: false)
+                } label: {
+                    Image(systemName: "arrow.down")
+                }
+                .nativeIconButton()
+                .controlSize(.small)
+                .help(L10n.t("下移", "Move down"))
+            }
+            if item.state == .uploading || waiting {
+                Button(L10n.t("取消", "Cancel")) {
+                    model.cancelQueueItem(item.id)
+                }
+                .nativeButton()
+                .controlSize(.small)
+            }
+            if item.state.isFinished {
+                if case .failed = item.state {
+                    Button(L10n.t("重试", "Retry")) {
+                        model.retryQueueItem(item.id)
+                    }
+                    .nativeButton()
+                    .controlSize(.small)
+                } else if case .cancelled = item.state {
+                    Button(L10n.t("重试", "Retry")) {
+                        model.retryQueueItem(item.id)
+                    }
+                    .nativeButton()
+                    .controlSize(.small)
+                }
+                Button(L10n.t("移除", "Remove")) {
+                    model.removeQueueItem(item.id)
+                }
+                .nativeButton()
+                .controlSize(.small)
+            }
+        }
+        .padding(.vertical, DesignSpacing.base)
+    }
+
+    private func queueIcon(_ state: UploadItemState) -> String {
+        switch state {
+        case .waiting: return "clock"
+        case .uploading: return "arrow.up.circle.fill"
+        case .done: return "checkmark.circle.fill"
+        case .failed: return "xmark.circle.fill"
+        case .cancelled: return "slash.circle"
+        }
+    }
+
+    private func queueColor(_ state: UploadItemState) -> Color {
+        switch state {
+        case .waiting: return AppTheme.warn
+        case .uploading, .done: return AppTheme.good
+        case .failed: return DesignPalette.danger
+        case .cancelled: return AppTheme.warn
+        }
+    }
+
+    private func queueStateIsError(_ state: UploadItemState) -> Bool {
+        if case .failed = state { return true }
+        return false
+    }
+
+    private func queueStateText(_ item: UploadQueueItem) -> String {
+        switch item.state {
+        case .waiting: return L10n.t("等待中", "Waiting")
+        case .uploading:
+            if item.size > 0 {
+                return "\(Fmt.percent(min(1, Double(item.bytesDone) / Double(item.size))))"
+            }
+            return L10n.t("上传中", "Uploading")
+        case .done: return L10n.t("完成", "Done")
+        case .failed(let message): return message
+        case .cancelled: return L10n.t("已取消", "Cancelled")
         }
     }
 
@@ -501,26 +807,63 @@ struct SettingsView: View {
                     .font(.headline)
                 CountBadge(text: "\(model.conflictCopies.count)")
                 Spacer()
+                if let message = model.conflictMessage {
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
-            VStack(spacing: 0) {
-                ForEach(Array(model.conflictCopies.prefix(8).enumerated()), id: \.element.id) { index, record in
-                    HStack(spacing: DesignSpacing.base) {
-                        Image(systemName: "doc.on.doc")
-                            .foregroundStyle(AppTheme.warn)
-                            .frame(width: DesignSize.rowIcon)
-                        Text(record.name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: DesignSpacing.base)
-                        Button(L10n.t("显示", "Show")) {
-                            model.revealConflictCopy(record)
+            if model.conflictCopies.isEmpty, let message = model.conflictMessage {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if !model.conflictCopies.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(model.conflictCopies.prefix(8).enumerated()), id: \.element.id) { index, record in
+                        HStack(spacing: DesignSpacing.base) {
+                            Image(systemName: "doc.on.doc")
+                                .foregroundStyle(AppTheme.warn)
+                                .frame(width: DesignSize.rowIcon)
+                            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                                Text(record.name)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                if let original = PathRules.originalName(fromConflict: record.name) {
+                                    Text(L10n.t("原文件：\(original)", "Original: \(original)"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                            }
+                            Spacer(minLength: DesignSpacing.base)
+                            if model.conflictBusyID == record.id {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button(L10n.t("打开两个", "Open Both")) {
+                                    model.revealConflictPair(record)
+                                }
+                                .nativeButton()
+                                .controlSize(.small)
+                                Button(L10n.t("用副本替换…", "Replace Original…")) {
+                                    model.requestConflictAction(record, kind: .replaceOriginal)
+                                }
+                                .nativeButton()
+                                .controlSize(.small)
+                                Button(L10n.t("删除副本…", "Delete Copy…")) {
+                                    model.requestConflictAction(record, kind: .deleteCopy)
+                                }
+                                .nativeButton()
+                                .controlSize(.small)
+                            }
                         }
-                        .nativeButton()
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, DesignSpacing.base)
-                    if index < min(model.conflictCopies.count, 8) - 1 {
-                        Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                        .padding(.vertical, DesignSpacing.base)
+                        if index < min(model.conflictCopies.count, 8) - 1 {
+                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                        }
                     }
                 }
             }
@@ -615,14 +958,24 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
-            if record.itemIdentifier != nil {
+            if record.itemIdentifier != nil || record.docid != nil {
                 Button(L10n.t("显示", "Show")) {
                     model.revealTransfer(record)
                 }
                 .nativeButton()
                 .controlSize(.small)
             }
-            if record.kind == .download && !cancelled && !ok && record.itemIdentifier != nil {
+            if record.docid != nil {
+                Button {
+                    model.openTransferWeb(record)
+                } label: {
+                    Image(systemName: "globe")
+                }
+                .nativeIconButton()
+                .controlSize(.small)
+                .help(L10n.t("在网页中打开", "Open in Web"))
+            }
+            if !cancelled && !ok && model.canRetryTransfer(record) {
                 Button(L10n.t("重试", "Retry")) {
                     model.retryTransfer(record)
                 }
@@ -755,10 +1108,107 @@ struct SettingsView: View {
 
     private var advancedContent: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+            behaviorCard
             mirrorCard
+            diagnosticsCard
             languageCard
             aboutCard
         }
+    }
+
+    private var behaviorCard: some View {
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "keyboard", tint: AppTheme.brand, size: DesignSize.headerTile)
+                Text(L10n.t("行为与快捷键", "Behavior & Hotkey"))
+                    .font(.headline)
+                Spacer()
+            }
+            HStack(spacing: DesignSpacing.base) {
+                Text(L10n.t("全局快捷键（打开/关闭菜单）", "Global hotkey (toggle menu)"))
+                Spacer()
+                Picker("", selection: Binding(get: { model.config.hotkey }, set: { model.setHotkey($0) })) {
+                    Text(L10n.t("关闭", "Off")).tag("off")
+                    Text("⌥⌘B").tag("opt+cmd+b")
+                    Text("⌥⌘Espace").tag("opt+cmd+space")
+                    Text("⌃⌘B").tag("ctrl+cmd+b")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 180)
+            }
+            Toggle(isOn: Binding(get: { model.config.completionSound }, set: { model.setCompletionSound($0) })) {
+                Text(L10n.t("传输完成时播放提示音", "Play a sound when a transfer finishes"))
+            }
+            .toggleStyle(.checkbox)
+        }
+        .padding(DesignSpacing.wide)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
+    }
+
+    private var diagnosticsCard: some View {
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            HStack(spacing: DesignSpacing.medium) {
+                IconTile(systemName: "stethoscope", tint: AppTheme.brand, size: DesignSize.headerTile)
+                Text(L10n.t("诊断测试", "Diagnostics"))
+                    .font(.headline)
+                Spacer()
+                if let running = model.runningDiagnostic {
+                    HStack(spacing: DesignSpacing.compact) {
+                        ProgressView().controlSize(.small)
+                        Text(running)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            HStack(spacing: DesignSpacing.base) {
+                Button(L10n.t("测试连接", "Test Connection")) {
+                    model.runConnectionTest()
+                }
+                .nativeButton()
+                .controlSize(.small)
+                .disabled(model.runningDiagnostic != nil || model.session == nil)
+                Button(L10n.t("测试上传 1 MB", "Test 1 MB Upload")) {
+                    model.runUploadDiagnostic()
+                }
+                .nativeButton()
+                .controlSize(.small)
+                .disabled(model.runningDiagnostic != nil || model.session == nil)
+                Button(L10n.t("检查 Finder 扩展", "Check Finder Extension")) {
+                    model.runExtensionDiagnostic()
+                }
+                .nativeButton()
+                .controlSize(.small)
+                .disabled(model.runningDiagnostic != nil)
+            }
+            if !model.diagnostics.isEmpty {
+                VStack(alignment: .leading, spacing: DesignSpacing.compact) {
+                    ForEach(model.diagnostics.prefix(4)) { result in
+                        HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.compact) {
+                            Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(result.ok ? AppTheme.good : DesignPalette.danger)
+                            Text(result.title)
+                                .font(.callout.weight(.medium))
+                            Text(result.detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 0)
+                            Text(Fmt.clock(result.date))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            }
+        }
+        .padding(DesignSpacing.wide)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var mirrorCard: some View {
