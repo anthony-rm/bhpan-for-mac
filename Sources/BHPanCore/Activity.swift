@@ -133,6 +133,12 @@ public final class ActivityStore: @unchecked Sendable {
         mutate { state in state.recent.removeAll() }
     }
 
+    /// Drops an active transfer without recording an outcome (used when a queue is
+    /// paused: the item is re-queued and should not leave a "cancelled" entry).
+    public func discard(_ id: String) {
+        mutate { state in state.active.removeAll { $0.id == id } }
+    }
+
     public func progress(_ id: String, done: Int64, total: Int64) {
         mutate { state in
             guard let index = state.active.firstIndex(where: { $0.id == id }) else { return }

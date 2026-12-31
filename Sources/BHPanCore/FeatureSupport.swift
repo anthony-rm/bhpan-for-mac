@@ -409,19 +409,22 @@ public extension BHPanClient {
 
     /// Recursively uploads a local directory under `parentDocid`, creating a uniquely named folder.
     func uploadDirectory(at localDir: URL, parentDocid: String) async throws -> String {
-        try await uploadDirectory(at: localDir, parentDocid: parentDocid, progress: nil, isCancelled: nil)
+        try await uploadDirectory(at: localDir, parentDocid: parentDocid, progress: nil, isCancelled: nil,
+                                  preserveCheckpointOnCancel: nil)
     }
 
     func uploadDirectory(at localDir: URL, parentDocid: String,
                          progress: (@Sendable (Int64, Int64) -> Void)?,
-                         isCancelled: (@Sendable () async -> Bool)? = nil) async throws -> String {
+                         isCancelled: (@Sendable () async -> Bool)? = nil,
+                         preserveCheckpointOnCancel: (@Sendable () async -> Bool)? = nil) async throws -> String {
         let name = try await ShareLinkImporter.uniqueName(base: localDir.lastPathComponent, in: parentDocid, api: self)
         let docid = try await createDir(parent: parentDocid, name: name)
         let counter = UploadByteCounter()
         let total = Self.directorySize(at: localDir)
         progress?(0, max(total, 1))
         try await uploadDirectoryContents(at: localDir, parentDocid: docid, total: max(total, 1),
-                                          counter: counter, progress: progress, isCancelled: isCancelled)
+                                          counter: counter, progress: progress, isCancelled: isCancelled,
+                                          preserveCheckpointOnCancel: preserveCheckpointOnCancel)
         return docid
     }
 
@@ -440,7 +443,8 @@ public extension BHPanClient {
     private func uploadDirectoryContents(at localDir: URL, parentDocid: String, total: Int64,
                                          counter: UploadByteCounter,
                                          progress: (@Sendable (Int64, Int64) -> Void)?,
-                                         isCancelled: (@Sendable () async -> Bool)?) async throws {
+                                         isCancelled: (@Sendable () async -> Bool)?,
+                                         preserveCheckpointOnCancel: (@Sendable () async -> Bool)?) async throws {
         let children = try FileManager.default.contentsOfDirectory(at: localDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
         for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             try Task.checkCancellation()
@@ -450,7 +454,8 @@ public extension BHPanClient {
                 let name = try await ShareLinkImporter.uniqueName(base: child.lastPathComponent, in: parentDocid, api: self)
                 let docid = try await createDir(parent: parentDocid, name: name)
                 try await uploadDirectoryContents(at: child, parentDocid: docid, total: total, counter: counter,
-                                                  progress: progress, isCancelled: isCancelled)
+                                                  progress: progress, isCancelled: isCancelled,
+                                                  preserveCheckpointOnCancel: preserveCheckpointOnCancel)
             } else {
                 let size = (try FileManager.default.attributesOfItem(atPath: child.path)[.size] as? NSNumber)?.int64Value ?? 0
                 let name = child.lastPathComponent
@@ -459,7 +464,7 @@ public extension BHPanClient {
                                                 progress: { done, _ in
                     let overall = counter.base + done
                     progress?(overall, total)
-                })
+                }, preserveCheckpointOnCancel: preserveCheckpointOnCancel)
                 counter.advance(by: size)
                 progress?(counter.base, total)
             }

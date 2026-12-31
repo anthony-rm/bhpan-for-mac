@@ -83,6 +83,7 @@ final class AppModel: ObservableObject {
     @Published var diagnostics: [DiagnosticResult] = []
     @Published var runningDiagnostic: String?
     @Published var lastRefreshMessage: String?
+    @Published var pendingClearQueue = false
 
     let paths: BHPanPaths
     private let sessionStore: SessionStore
@@ -108,6 +109,9 @@ final class AppModel: ObservableObject {
     private var sessionRefreshFailed = false
     private var flashTask: Task<Void, Never>?
     private var uploadQueueTask: Task<Void, Never>?
+    private var pauseFlags: [UUID: UploadPauseFlag] = [:]
+    private var pausedQueueIDs: Set<UUID> = []
+    private var cancelledQueueIDs: Set<UUID> = []
     private var pendingNotificationRecords: [TransferRecord] = []
     private var notificationFlushTask: Task<Void, Never>?
     private static let searchPageSize = 50
@@ -553,6 +557,9 @@ final class AppModel: ObservableObject {
         }
         uploadQueue.removeAll()
         uploadQueuePaused = false
+        pausedQueueIDs.removeAll()
+        cancelledQueueIDs.removeAll()
+        pauseFlags.removeAll()
         let oldSession = session
         sessionStore.clear()
         session = nil
@@ -1246,6 +1253,9 @@ final class AppModel: ObservableObject {
             let queueID = id
             let store = activityStore
             let cancelStore = CancelRequestStore(paths: paths)
+            let pauseFlag = UploadPauseFlag()
+            pauseFlags[queueID] = pauseFlag
+            defer { pauseFlags[queueID] = nil }
             let progress: @Sendable (Int64, Int64) -> Void = { done, total in
                 store.progress(transfer, done: done, total: total)
                 Task { @MainActor [weak self] in
@@ -1255,20 +1265,26 @@ final class AppModel: ObservableObject {
             let isCancelled: @Sendable () async -> Bool = {
                 cancelStore.isRequested(transfer) || Task.isCancelled
             }
+            let preserveCheckpoint: @Sendable () async -> Bool = {
+                pauseFlag.isPaused
+            }
             do {
                 var uploadedDocid = ""
                 if item.isDirectory {
                     uploadedDocid = try await api.uploadDirectory(at: item.url, parentDocid: parent,
-                                                                  progress: progress, isCancelled: isCancelled)
+                                                                  progress: progress, isCancelled: isCancelled,
+                                                                  preserveCheckpointOnCancel: preserveCheckpoint)
                 } else {
                     let base = item.preferredName ?? item.name
                     let unique = try await ShareLinkImporter.uniqueName(base: base, in: parent, api: api)
                     let uploaded = try await api.uploadCancellable(parent: parent, name: unique, existingDocId: nil,
                                                                    fileURL: item.url, length: item.size,
-                                                                   isCancelled: isCancelled, progress: progress)
+                                                                   isCancelled: isCancelled, progress: progress,
+                                                                   preserveCheckpointOnCancel: preserveCheckpoint)
                     uploadedDocid = uploaded.docid
                 }
                 cancelStore.clear(transfer)
+                pausedQueueIDs.remove(id)
                 store.end(transfer, ok: true, docid: uploadedDocid)
                 updateQueueItem(id) {
                     $0.state = .done
@@ -1279,8 +1295,16 @@ final class AppModel: ObservableObject {
                 FinderLocation.signalChange(extra: [parent, FinderIdentifiers.stableIdentifier(forDocid: parent)])
             } catch is CancellationError {
                 cancelStore.clear(transfer)
-                store.end(transfer, ok: false, cancelled: true)
-                updateQueueItem(id) { $0.state = .cancelled; $0.transferID = nil }
+                if cancelledQueueIDs.remove(id) != nil {
+                    store.end(transfer, ok: false, cancelled: true)
+                    updateQueueItem(id) { $0.state = .cancelled; $0.transferID = nil }
+                } else if pausedQueueIDs.remove(id) != nil {
+                    store.discard(transfer)
+                    updateQueueItem(id) { $0.state = .waiting; $0.transferID = nil }
+                } else {
+                    store.end(transfer, ok: false, cancelled: true)
+                    updateQueueItem(id) { $0.state = .cancelled; $0.transferID = nil }
+                }
             } catch {
                 cancelStore.clear(transfer)
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -1302,6 +1326,8 @@ final class AppModel: ObservableObject {
         guard let item = uploadQueue.first(where: { $0.id == id }) else { return }
         switch item.state {
         case .uploading:
+            pausedQueueIDs.remove(id)
+            cancelledQueueIDs.insert(id)
             if let transfer = item.transferID { CancelRequestStore(paths: paths).request(transfer) }
         case .waiting:
             updateQueueItem(id) { $0.state = .cancelled }
@@ -1323,8 +1349,10 @@ final class AppModel: ObservableObject {
     }
 
     func removeQueueItem(_ id: UUID) {
-        if let item = uploadQueue.first(where: { $0.id == id }), item.state == .uploading, let transfer = item.transferID {
-            CancelRequestStore(paths: paths).request(transfer)
+        if let item = uploadQueue.first(where: { $0.id == id }), item.state == .uploading {
+            cancelledQueueIDs.insert(id)
+            pausedQueueIDs.remove(id)
+            if let transfer = item.transferID { CancelRequestStore(paths: paths).request(transfer) }
         }
         uploadQueue.removeAll { $0.id == id }
     }
@@ -1341,9 +1369,39 @@ final class AppModel: ObservableObject {
         uploadQueue.removeAll { $0.state.isFinished }
     }
 
+    /// Pause cancels the in-flight transfer but keeps its checkpoint and requeues the
+    /// item as waiting; resuming continues from the uploaded parts.
     func toggleUploadQueuePause() {
         uploadQueuePaused.toggle()
-        if !uploadQueuePaused { startUploadQueue() }
+        if uploadQueuePaused {
+            for item in uploadQueue where item.state == .uploading {
+                guard let transfer = item.transferID else { continue }
+                pausedQueueIDs.insert(item.id)
+                pauseFlags[item.id]?.pause()
+                CancelRequestStore(paths: paths).request(transfer)
+            }
+        } else {
+            for flag in pauseFlags.values { flag.resume() }
+            startUploadQueue()
+        }
+        onStatusChange?()
+    }
+
+    func requestClearUploadQueue() {
+        pendingClearQueue = true
+    }
+
+    /// Cancels the in-flight upload (dropping its checkpoint) and removes every queued item.
+    func clearUploadQueue() {
+        pendingClearQueue = false
+        uploadQueuePaused = false
+        pausedQueueIDs.removeAll()
+        for item in uploadQueue where item.state == .uploading {
+            cancelledQueueIDs.insert(item.id)
+            if let transfer = item.transferID { CancelRequestStore(paths: paths).request(transfer) }
+        }
+        uploadQueue.removeAll()
+        updateStatus(statusLine())
         onStatusChange?()
     }
 

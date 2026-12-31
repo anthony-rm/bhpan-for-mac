@@ -97,6 +97,18 @@ struct SettingsView: View {
         } message: { action in
             Text(conflictAlertMessage(action))
         }
+        .alert(L10n.t("清空发送队列？", "Clear the upload queue?"),
+               isPresented: $model.pendingClearQueue) {
+            Button(L10n.t("清空", "Clear"), role: .destructive) {
+                model.clearUploadQueue()
+            }
+            Button(L10n.t("保留", "Keep"), role: .cancel) {
+                model.pendingClearQueue = false
+            }
+        } message: {
+            Text(L10n.t("等待和进行中的上传都会被取消，未完成的分片进度会丢弃。",
+                        "Waiting and in-progress uploads will be cancelled and partial upload progress discarded."))
+        }
     }
 
     private var conflictAlertTitle: String {
@@ -653,19 +665,24 @@ struct SettingsView: View {
                     Button {
                         model.toggleUploadQueuePause()
                     } label: {
-                        Label(model.uploadQueuePaused ? L10n.t("继续", "Resume") : L10n.t("暂停", "Pause"),
+                        Label(model.uploadQueuePaused ? L10n.t("继续", "Resume") : L10n.t("暂停全部", "Pause All"),
                               systemImage: model.uploadQueuePaused ? "play.fill" : "pause.fill")
                     }
                     .nativeButton()
                     .controlSize(.small)
-                    .disabled(model.pendingUploadCount == 0 && !model.uploadQueuePaused)
+                    .disabled(model.pendingUploadCount == 0 && model.activity.active.isEmpty && !model.uploadQueuePaused)
                     if model.uploadQueue.contains(where: { $0.state.isFinished }) {
-                        Button(L10n.t("清除已完成", "Clear finished")) {
+                        Button(L10n.t("清除已完成", "Clear Finished")) {
                             model.clearFinishedQueueItems()
                         }
                         .nativeButton()
                         .controlSize(.small)
                     }
+                    Button(L10n.t("清空队列…", "Clear Queue…"), role: .destructive) {
+                        model.requestClearUploadQueue()
+                    }
+                    .nativeButton()
+                    .controlSize(.small)
                 }
                 VStack(spacing: 0) {
                     ForEach(Array(model.uploadQueue.enumerated()), id: \.element.id) { index, item in

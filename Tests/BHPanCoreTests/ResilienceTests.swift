@@ -500,6 +500,43 @@ struct ResilienceTests {
         #expect(partRequests.count == 3)
     }
 
+    @Test func multipartUploadPreservesCheckpointWhenPaused() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defer { StubURLProtocol.reset() }
+        let url = dir.appendingPathComponent("eight.bin")
+        try Data("01234567".utf8).write(to: url)
+        let resumeRoot = dir.appendingPathComponent("uploads", isDirectory: true)
+        StubURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/file/osinitmultiupload") {
+                return StubResponse(status: 200, headers: [:],
+                                    chunks: [Data(#"{"uploadid":"u1","docid":"gns://LIB/NEW","rev":"r1"}"#.utf8)])
+            }
+            if path.hasSuffix("/file/osabortmultiupload") {
+                return StubResponse(status: 200, headers: [:], chunks: [Data("{}".utf8)])
+            }
+            return StubResponse(status: 404, headers: [:], chunks: [])
+        }
+        let (client, session) = makeStubClient(resumeRoot: resumeRoot)
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await client.uploadChunked(parent: "gns://LIB", name: "eight.bin", existingDocId: nil,
+                                               fileURL: url, length: 8, isCancelled: { true }, progress: nil,
+                                               preserveCheckpointOnCancel: { true },
+                                               chunkSize: 4, partBatchSize: 2, maxConcurrentParts: 1)
+            Issue.record("expected cancellation")
+        } catch is CancellationError {
+            // expected
+        }
+        let key = UploadResumeStore.key(fileURL: url, length: 8, parent: "gns://LIB", name: "eight.bin", existingDocId: nil)
+        let store = UploadResumeStore(root: resumeRoot)
+        #expect(store.load(key: key)?.uploadid == "u1")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let aborts = StubURLProtocol.requests.filter { ($0.url?.path ?? "").hasSuffix("/file/osabortmultiupload") }
+        #expect(aborts.isEmpty)
+    }
+
     @Test func multipartUploadCancellationAbortsAndDropsCheckpoint() async throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

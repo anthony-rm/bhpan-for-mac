@@ -84,3 +84,22 @@ struct DiagnosticResult: Identifiable, Equatable {
     var detail: String
     var date = Date()
 }
+
+/// Thread-safe per-item pause flag shared with the uploader's cancellation checks.
+final class UploadPauseFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paused = false
+
+    var isPaused: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return paused
+    }
+
+    func pause() {
+        lock.lock(); paused = true; lock.unlock()
+    }
+
+    func resume() {
+        lock.lock(); paused = false; lock.unlock()
+    }
+}

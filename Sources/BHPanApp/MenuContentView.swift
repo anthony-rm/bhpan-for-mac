@@ -175,6 +175,11 @@ struct MenuContentView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     if !pending.isEmpty { CountBadge(text: "\(pending.count)") }
+                    if model.uploadQueuePaused {
+                        Text(L10n.t("已暂停", "Paused"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.warn)
+                    }
                     Spacer()
                     Button {
                         model.toggleUploadQueuePause()
@@ -183,7 +188,7 @@ struct MenuContentView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .help(model.uploadQueuePaused ? L10n.t("继续", "Resume") : L10n.t("暂停", "Pause"))
+                    .help(model.uploadQueuePaused ? L10n.t("继续", "Resume") : L10n.t("暂停全部", "Pause All"))
                     if model.uploadQueue.contains(where: { $0.state.isFinished }) {
                         Button {
                             model.clearFinishedQueueItems()
@@ -194,6 +199,14 @@ struct MenuContentView: View {
                         .foregroundStyle(.secondary)
                         .help(L10n.t("清除已完成", "Clear finished"))
                     }
+                    Button {
+                        model.clearUploadQueue()
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(L10n.t("清空发送队列", "Clear upload queue"))
                 }
                 ForEach(pending.prefix(4)) { item in
                     HStack(spacing: DesignSpacing.base) {

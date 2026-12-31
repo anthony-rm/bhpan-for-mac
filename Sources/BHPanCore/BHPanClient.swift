@@ -373,12 +373,14 @@ public actor BHPanClient: RemoteAPI {
 
     public func uploadCancellable(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64,
                                   isCancelled: (@Sendable () async -> Bool)?,
-                                  progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> UploadedFile {
+                                  progress: (@Sendable (Int64, Int64) -> Void)? = nil,
+                                  preserveCheckpointOnCancel: (@Sendable () async -> Bool)? = nil) async throws -> UploadedFile {
         try Task.checkCancellation()
         if let isCancelled, await isCancelled() { throw CancellationError() }
         if length > Self.multipartThreshold {
             return try await uploadChunked(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL,
-                                           length: length, isCancelled: isCancelled, progress: progress)
+                                           length: length, isCancelled: isCancelled, progress: progress,
+                                           preserveCheckpointOnCancel: preserveCheckpointOnCancel)
         }
         var beginBody: [String: Any] = [
             "docid": existingDocId ?? parent,
@@ -459,9 +461,11 @@ public actor BHPanClient: RemoteAPI {
     /// authrequest) -> osendupload.
     private func uploadChunked(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64,
                                isCancelled: (@Sendable () async -> Bool)?,
-                               progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> UploadedFile {
+                               progress: (@Sendable (Int64, Int64) -> Void)?,
+                               preserveCheckpointOnCancel: (@Sendable () async -> Bool)?) async throws -> UploadedFile {
         try await uploadChunked(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL,
                                 length: length, isCancelled: isCancelled, progress: progress,
+                                preserveCheckpointOnCancel: preserveCheckpointOnCancel,
                                 chunkSize: Self.defaultChunkSize, partBatchSize: Self.defaultPartBatchSize,
                                 maxConcurrentParts: Self.defaultMaxConcurrentParts)
     }
@@ -469,6 +473,7 @@ public actor BHPanClient: RemoteAPI {
     func uploadChunked(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64,
                        isCancelled: (@Sendable () async -> Bool)?,
                        progress: (@Sendable (Int64, Int64) -> Void)?,
+                       preserveCheckpointOnCancel: (@Sendable () async -> Bool)? = nil,
                        chunkSize: Int, partBatchSize: Int, maxConcurrentParts: Int) async throws -> UploadedFile {
         let partCount = max(1, Int((length + Int64(chunkSize) - 1) / Int64(chunkSize)))
         let key = UploadResumeStore.key(fileURL: fileURL, length: length, parent: existingDocId ?? parent,
@@ -592,9 +597,14 @@ public actor BHPanClient: RemoteAPI {
                 resumeStore.remove(key: key)
                 return UploadedFile(docid: state.docid, rev: state.rev, size: length, name: name)
             } catch is CancellationError {
-                resumeStore.remove(key: key)
-                let docid = state.docid, rev = state.rev, uploadid = state.uploadid
-                Task { [weak self] in await self?.abortMultipart(docid: docid, rev: rev, uploadid: uploadid) }
+                let preserve = await preserveCheckpointOnCancel?() ?? false
+                if preserve {
+                    resumeStore.save(state)
+                } else {
+                    resumeStore.remove(key: key)
+                    let docid = state.docid, rev = state.rev, uploadid = state.uploadid
+                    Task { [weak self] in await self?.abortMultipart(docid: docid, rev: rev, uploadid: uploadid) }
+                }
                 throw CancellationError()
             } catch {
                 if resumed && Self.invalidatesResumeSession(error) {
