@@ -494,7 +494,7 @@ actor FileProviderBackend {
         } catch {
             if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer, path: tmp) }
             CancelRequestStore(paths: paths).clear(transfer)
-            activity.end(transfer, ok: false)
+            activity.end(transfer, ok: false, error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             throw error
         }
         CancelRequestStore(paths: paths).clear(transfer)
@@ -525,7 +525,7 @@ actor FileProviderBackend {
         } catch {
             if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer, path: tmp) }
             CancelRequestStore(paths: paths).clear(transfer)
-            activity.end(transfer, ok: false)
+            activity.end(transfer, ok: false, error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             throw error
         }
         CancelRequestStore(paths: paths).clear(transfer)
@@ -560,7 +560,8 @@ actor FileProviderBackend {
 
     // MARK: Write
 
-    func create(parentId: String, name: String, isDir: Bool, contentType: UTType, contentsURL: URL?) async throws -> FinderItemRecord {
+    func create(parentId: String, name: String, isDir: Bool, contentType: UTType, contentsURL: URL?,
+                onProgress: (@Sendable (Int64) -> Void)? = nil) async throws -> FinderItemRecord {
         guard !isLinkIdentifier(parentId) else { throw NSFileProviderError(.cannotSynchronize) }
         guard parentId != FinderIdentifiers.root, FinderIdentifiers.asCategory(parentId) == nil else {
             // Creating directly under root/category is not allowed; Finder normally hides add there.
@@ -587,15 +588,21 @@ actor FileProviderBackend {
         guard let contentsURL else { throw NSFileProviderError(.cannotSynchronize) }
         let size = (try? FileManager.default.attributesOfItem(atPath: contentsURL.path)[.size] as? NSNumber)?.int64Value ?? 0
         let transfer = activity.begin(kind: .upload, name: name, size: size)
+        let progressStore = activity
+        let progress: @Sendable (Int64, Int64) -> Void = { done, total in
+            progressStore.progress(transfer, done: done, total: total)
+            onProgress?(done)
+        }
         let uploaded: UploadedFile
         do {
             uploaded = try await api.uploadCancellable(parent: parent.docid, name: name, existingDocId: nil,
                                                        fileURL: contentsURL, length: size,
-                                                       isCancelled: cancellationCheck(for: transfer))
+                                                       isCancelled: cancellationCheck(for: transfer),
+                                                       progress: progress)
         } catch {
             if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer) }
             CancelRequestStore(paths: paths).clear(transfer)
-            activity.end(transfer, ok: false)
+            activity.end(transfer, ok: false, error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             throw error
         }
         CancelRequestStore(paths: paths).clear(transfer)
@@ -610,7 +617,8 @@ actor FileProviderBackend {
         return record
     }
 
-    func modify(identifier: String, name: String?, parentId: String?, contentsURL: URL?) async throws -> FinderItemRecord {
+    func modify(identifier: String, name: String?, parentId: String?, contentsURL: URL?,
+                onProgress: (@Sendable (Int64) -> Void)? = nil) async throws -> FinderItemRecord {
         guard !isLinkIdentifier(identifier) else { throw NSFileProviderError(.cannotSynchronize) }
         guard let existing = try await record(for: identifier) else { throw NSFileProviderError(.noSuchItem) }
         var record = existing
@@ -652,16 +660,22 @@ actor FileProviderBackend {
                 remoteParentDocid = parent.docid
             }
             let transfer = activity.begin(kind: .upload, name: record.name, size: size, identifier: record.id)
+            let progressStore = activity
+            let progress: @Sendable (Int64, Int64) -> Void = { done, total in
+                progressStore.progress(transfer, done: done, total: total)
+                onProgress?(done)
+            }
             let outcome: ConflictUploadOutcome
             do {
                 outcome = try await api.uploadResolvingConflict(parentDocid: remoteParentDocid, name: record.name,
                                                                 existingDocid: record.docid, cachedRev: record.rev,
                                                                 fileURL: contentsURL, length: size,
-                                                                isCancelled: cancellationCheck(for: transfer))
+                                                                isCancelled: cancellationCheck(for: transfer),
+                                                                progress: progress)
             } catch {
                 if Self.isCancellationError(error) { throw finishCancelledTransfer(transfer) }
                 CancelRequestStore(paths: paths).clear(transfer)
-                activity.end(transfer, ok: false)
+                activity.end(transfer, ok: false, error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
                 throw error
             }
             CancelRequestStore(paths: paths).clear(transfer)
@@ -1045,16 +1059,20 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     func createItem(basedOn itemTemplate: NSFileProviderItem, fields: NSFileProviderItemFields, contents url: URL?,
                     options: NSFileProviderCreateItemOptions, request: NSFileProviderRequest,
                     completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, (any Error)?) -> Void) -> Progress {
-        let progress = Progress(totalUnitCount: 1)
         let parentId = itemTemplate.parentItemIdentifier == .rootContainer ? FinderIdentifiers.root : itemTemplate.parentItemIdentifier.rawValue
         let name = itemTemplate.filename
         let isDir = itemTemplate.contentType == .folder
         let contents = url
+        let total = max(Self.byteSize(of: url), 1)
+        let progress = Progress(totalUnitCount: total)
         Task {
             do {
                 let record = try await backend.create(parentId: parentId, name: name, isDir: isDir,
-                                                      contentType: itemTemplate.contentType ?? .data, contentsURL: contents)
-                progress.completedUnitCount = 1
+                                                      contentType: itemTemplate.contentType ?? .data, contentsURL: contents,
+                                                      onProgress: { done in
+                                                          progress.completedUnitCount = min(max(done, 0), total)
+                                                      })
+                progress.completedUnitCount = total
                 completionHandler(BHPanItem(record: record), [], false, nil)
             } catch {
                 completionHandler(nil, [], false, fpMapError(error))
@@ -1066,20 +1084,29 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     func modifyItem(_ item: NSFileProviderItem, baseVersion version: NSFileProviderItemVersion, changedFields: NSFileProviderItemFields,
                     contents newContents: URL?, options: NSFileProviderModifyItemOptions, request: NSFileProviderRequest,
                     completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, (any Error)?) -> Void) -> Progress {
-        let progress = Progress(totalUnitCount: 1)
         let identifier = item.itemIdentifier == .rootContainer ? FinderIdentifiers.root : item.itemIdentifier.rawValue
         let parentId = item.parentItemIdentifier == .rootContainer ? FinderIdentifiers.root : item.parentItemIdentifier.rawValue
         let name = item.filename
+        let total = max(Self.byteSize(of: newContents), 1)
+        let progress = Progress(totalUnitCount: total)
         Task {
             do {
-                let record = try await backend.modify(identifier: identifier, name: name, parentId: parentId, contentsURL: newContents)
-                progress.completedUnitCount = 1
+                let record = try await backend.modify(identifier: identifier, name: name, parentId: parentId,
+                                                      contentsURL: newContents, onProgress: { done in
+                                                          progress.completedUnitCount = min(max(done, 0), total)
+                                                      })
+                progress.completedUnitCount = total
                 completionHandler(BHPanItem(record: record), [], false, nil)
             } catch {
                 completionHandler(nil, changedFields, false, fpMapError(error))
             }
         }
         return progress
+    }
+
+    private static func byteSize(of url: URL?) -> Int64 {
+        guard let url else { return 1 }
+        return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 1
     }
 
     func deleteItem(identifier: NSFileProviderItemIdentifier, baseVersion version: NSFileProviderItemVersion,

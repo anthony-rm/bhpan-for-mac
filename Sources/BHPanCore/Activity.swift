@@ -35,10 +35,16 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
     public var cancelled: Bool?
     /// Bytes transferred so far while the transfer is active.
     public var bytesDone: Int64?
+    /// Last progress tick; kept separate from `startedAt` so long transfers are not
+    /// pruned while they are still moving bytes.
+    public var updatedAt: Double?
+    /// Failure reason, kept on the recent record so the UI can explain what went wrong.
+    public var error: String?
 
     public init(id: String = UUID().uuidString, kind: TransferKind, name: String, size: Int64,
                 startedAt: Double = Date().timeIntervalSince1970, endedAt: Double? = nil, ok: Bool? = nil,
-                itemIdentifier: String? = nil, cancelled: Bool? = nil, bytesDone: Int64? = nil) {
+                itemIdentifier: String? = nil, cancelled: Bool? = nil, bytesDone: Int64? = nil,
+                error: String? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
@@ -49,7 +55,10 @@ public struct TransferRecord: Codable, Equatable, Identifiable, Sendable {
         self.itemIdentifier = itemIdentifier
         self.cancelled = cancelled
         self.bytesDone = bytesDone
+        self.error = error
     }
+
+    var lastActivityAt: Double { max(startedAt, updatedAt ?? startedAt) }
 
     public var startedDate: Date { Date(timeIntervalSince1970: startedAt) }
     public var endedDate: Date? { endedAt.map { Date(timeIntervalSince1970: $0) } }
@@ -86,13 +95,15 @@ public final class ActivityStore: @unchecked Sendable {
         return record.id
     }
 
-    public func end(_ id: String, ok: Bool, cancelled: Bool = false) {
+    public func end(_ id: String, ok: Bool, cancelled: Bool = false, error: String? = nil) {
         mutate { state in
             guard let index = state.active.firstIndex(where: { $0.id == id }) else { return }
             var record = state.active.remove(at: index)
             record.endedAt = Date().timeIntervalSince1970
             record.ok = ok
             record.cancelled = cancelled ? true : nil
+            record.error = ok ? nil : error
+            if ok, record.size > 0 { record.bytesDone = record.size }
             state.recent.insert(record, at: 0)
             if state.recent.count > Self.maxRecent {
                 state.recent = Array(state.recent.prefix(Self.maxRecent))
@@ -104,6 +115,7 @@ public final class ActivityStore: @unchecked Sendable {
         mutate { state in
             guard let index = state.active.firstIndex(where: { $0.id == id }) else { return }
             state.active[index].bytesDone = done
+            state.active[index].updatedAt = Date().timeIntervalSince1970
             if total > 0 { state.active[index].size = total }
         }
     }
@@ -129,9 +141,10 @@ public final class ActivityStore: @unchecked Sendable {
 
     private func pruneStale(_ state: inout ActivityState) {
         let cutoff = Date().timeIntervalSince1970 - Self.staleAfter
-        let stale = state.active.filter { $0.startedAt < cutoff }
+        let stale = state.active.filter { $0.lastActivityAt < cutoff }
         guard !stale.isEmpty else { return }
-        state.active.removeAll { $0.startedAt < cutoff }
+        let staleIDs = Set(stale.map(\.id))
+        state.active.removeAll { staleIDs.contains($0.id) }
         for var record in stale {
             record.endedAt = record.endedAt ?? Date().timeIntervalSince1970
             record.ok = false

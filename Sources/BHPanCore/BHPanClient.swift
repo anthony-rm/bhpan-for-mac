@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public protocol RemoteAPI: Sendable {
@@ -364,16 +365,17 @@ public actor BHPanClient: RemoteAPI {
 
     public func upload(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64) async throws -> UploadedFile {
         try await uploadCancellable(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL,
-                                    length: length, isCancelled: nil)
+                                    length: length, isCancelled: nil, progress: nil)
     }
 
     public func uploadCancellable(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64,
-                                  isCancelled: (@Sendable () async -> Bool)?) async throws -> UploadedFile {
+                                  isCancelled: (@Sendable () async -> Bool)?,
+                                  progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> UploadedFile {
         try Task.checkCancellation()
         if let isCancelled, await isCancelled() { throw CancellationError() }
-        if length > 8 * 1024 * 1024 {
+        if length > Self.multipartThreshold {
             return try await uploadChunked(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL,
-                                           length: length, isCancelled: isCancelled)
+                                           length: length, isCancelled: isCancelled, progress: progress)
         }
         var beginBody: [String: Any] = [
             "docid": existingDocId ?? parent,
@@ -381,40 +383,90 @@ public actor BHPanClient: RemoteAPI {
             "reqmethod": "PUT",
         ]
         beginBody["name"] = existingDocId == nil ? name : NSNull()
-        let beginData = try await send("POST", "/file/osbeginupload", body: beginBody)
-        struct Begin: Decodable {
-            let docid: String
-            let rev: String
-            let authrequest: [String]
-        }
-        let begin = try JSONDecoder().decode(Begin.self, from: beginData)
-        guard begin.authrequest.count >= 2, let url = URL(string: begin.authrequest[1]) else {
-            throw APIError(status: 0, code: nil, message: L10n.t("上传地址无效", "Invalid upload address"))
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "PUT"
-        for line in begin.authrequest.dropFirst(2) {
-            if let range = line.range(of: ": ") {
-                request.setValue(String(line[range.upperBound...]), forHTTPHeaderField: String(line[..<range.lowerBound]))
+        var lastFailure: Error?
+        for attempt in 1...3 {
+            try Task.checkCancellation()
+            if let isCancelled, await isCancelled() { throw CancellationError() }
+            let beginData = try await send("POST", "/file/osbeginupload", body: beginBody)
+            struct Begin: Decodable {
+                let docid: String
+                let rev: String
+                let authrequest: [String]
             }
-        }
-        let http = self.http
-        let (responseData, response) = try await CancellableOperation.run(isCancelled: isCancelled) {
-            try await http.upload(for: request, fromFile: fileURL)
-        }
-        guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
+            let begin = try JSONDecoder().decode(Begin.self, from: beginData)
+            guard begin.authrequest.count >= 2, let url = URL(string: begin.authrequest[1]) else {
+                throw APIError(status: 0, code: nil, message: L10n.t("上传地址无效", "Invalid upload address"))
+            }
+            var request = URLRequest(url: url)
+            request.httpMethod = "PUT"
+            request.timeoutInterval = 300
+            for line in begin.authrequest.dropFirst(2) {
+                if let range = line.range(of: ": ") {
+                    request.setValue(String(line[range.upperBound...]), forHTTPHeaderField: String(line[..<range.lowerBound]))
+                }
+            }
+            let http = self.http
+            let outcome: (Data, URLResponse)
+            do {
+                outcome = try await CancellableOperation.run(isCancelled: isCancelled) {
+                    try await http.upload(for: request, fromFile: fileURL)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where Self.isTransient(error) {
+                lastFailure = error
+                if attempt < 3 {
+                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 500_000_000)
+                    continue
+                }
+                throw error
+            }
+            let (responseData, response) = outcome
+            if let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) {
+                if let isCancelled, await isCancelled() { throw CancellationError() }
+                _ = try await send("POST", "/file/osendupload", body: ["docid": begin.docid, "rev": begin.rev])
+                progress?(length, length)
+                return UploadedFile(docid: begin.docid, rev: begin.rev, size: length, name: name)
+            }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            throw APIError(status: status, code: nil, message: L10n.t("上传内容失败: \(String(decoding: responseData.prefix(160), as: UTF8.self))", "Upload failed: \(String(decoding: responseData.prefix(160), as: UTF8.self))"))
+            let detail = String(decoding: responseData.prefix(160), as: UTF8.self)
+            let failure = APIError(status: status, code: nil,
+                                   message: L10n.t("上传内容失败: \(detail)", "Upload failed: \(detail)"))
+            lastFailure = failure
+            if status == 401 || status == 403 || status == 408 || status == 429 || status >= 500 || status == 0 {
+                if attempt < 3 {
+                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 500_000_000)
+                    continue
+                }
+            }
+            throw failure
         }
-        if let isCancelled, await isCancelled() { throw CancellationError() }
-        _ = try await send("POST", "/file/osendupload", body: ["docid": begin.docid, "rev": begin.rev])
-        return UploadedFile(docid: begin.docid, rev: begin.rev, size: length, name: name)
+        throw lastFailure ?? APIError(status: 0, code: nil, message: L10n.t("上传失败", "Upload failed"))
     }
 
-    /// Multipart upload (4 MB parts): init -> osuploadpart (signed PUT URLs) -> upload parts ->
-    /// oscompleteupload (multipart/mixed XML + finalize authrequest) -> osendupload.
+    static let multipartThreshold: Int64 = 8 * 1024 * 1024
+    static let defaultChunkSize = 4 * 1024 * 1024
+    /// Presigned part URLs expire (~15 min on the server), so sign a bounded window of
+    /// parts right before uploading them instead of signing every part up front.
+    static let defaultPartBatchSize = 16
+    static let defaultMaxConcurrentParts = 3
+
+    /// Multipart upload: init -> osuploadpart (signed PUT URLs, in batches) -> upload parts
+    /// concurrently with retries -> oscompleteupload (multipart/mixed XML + finalize
+    /// authrequest) -> osendupload.
     private func uploadChunked(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64,
-                               isCancelled: (@Sendable () async -> Bool)? = nil) async throws -> UploadedFile {
+                               isCancelled: (@Sendable () async -> Bool)?,
+                               progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> UploadedFile {
+        try await uploadChunked(parent: parent, name: name, existingDocId: existingDocId, fileURL: fileURL,
+                                length: length, isCancelled: isCancelled, progress: progress,
+                                chunkSize: Self.defaultChunkSize, partBatchSize: Self.defaultPartBatchSize,
+                                maxConcurrentParts: Self.defaultMaxConcurrentParts)
+    }
+
+    func uploadChunked(parent: String, name: String, existingDocId: String?, fileURL: URL, length: Int64,
+                       isCancelled: (@Sendable () async -> Bool)?,
+                       progress: (@Sendable (Int64, Int64) -> Void)?,
+                       chunkSize: Int, partBatchSize: Int, maxConcurrentParts: Int) async throws -> UploadedFile {
         var initBody: [String: Any] = ["length": length]
         if let existingDocId {
             initBody["docid"] = existingDocId
@@ -430,94 +482,85 @@ public actor BHPanClient: RemoteAPI {
             let rev: String
         }
         let initResponse = try JSONDecoder().decode(InitResponse.self, from: initData)
-        let chunkSize = 4 * 1024 * 1024
         let partCount = max(1, Int((length + Int64(chunkSize) - 1) / Int64(chunkSize)))
-        let partsData = try await send("POST", "/file/osuploadpart",
-                                       body: ["docid": initResponse.docid, "rev": initResponse.rev,
-                                              "uploadid": initResponse.uploadid, "parts": "1-\(partCount)"])
-        struct PartsResponse: Decodable { let authrequests: [String: [String]] }
-        let authrequests = try JSONDecoder().decode(PartsResponse.self, from: partsData).authrequests
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
-        var partinfo: [String: [Any]] = [:]
-        for index in 1...partCount {
+        let descriptor = open(fileURL.path, O_RDONLY)
+        guard descriptor >= 0 else {
+            throw APIError(status: 0, code: nil,
+                           message: L10n.t("无法读取本地文件：\(fileURL.lastPathComponent)",
+                                            "Could not read the local file: \(fileURL.lastPathComponent)"))
+        }
+        defer { close(descriptor) }
+        let uploadSession = makeUploadSession()
+        defer { uploadSession.finishTasksAndInvalidate() }
+        let reporter = UploadProgressReporter(total: length, progress: progress)
+        let batchSize = max(partBatchSize, 1)
+        let concurrency = max(maxConcurrentParts, 1)
+        var completedBytes: Int64 = 0
+        var partInfo: [String: [Any]] = [:]
+        var batchStart = 1
+        while batchStart <= partCount {
             try Task.checkCancellation()
             if let isCancelled, await isCancelled() { throw CancellationError() }
-            guard let entry = authrequests[String(index)], entry.count >= 2, let url = URL(string: entry[1]) else {
-                throw APIError(status: 0, code: nil, message: L10n.t("分片上传地址无效", "Invalid part upload address"))
-            }
-            let chunk = try handle.read(upToCount: chunkSize) ?? Data()
-            var request = URLRequest(url: url)
-            request.httpMethod = entry[0]
-            for line in entry.dropFirst(2) {
-                if let range = line.range(of: ": ") {
-                    let header = String(line[..<range.lowerBound])
-                    if header.lowercased() == "x-as-userid" { continue }
-                    request.setValue(String(line[range.upperBound...]), forHTTPHeaderField: header)
+            let batchEnd = min(partCount, batchStart + batchSize - 1)
+            let authrequests = try await signedParts(docid: initResponse.docid, rev: initResponse.rev,
+                                                     uploadid: initResponse.uploadid, first: batchStart, last: batchEnd)
+            var nextIndex = batchStart
+            var inFlight = 0
+            try await withThrowingTaskGroup(of: (Int, String, Int).self) { group in
+                while nextIndex <= batchEnd || inFlight > 0 {
+                    while inFlight < concurrency && nextIndex <= batchEnd {
+                        let index = nextIndex
+                        nextIndex += 1
+                        inFlight += 1
+                        let entry = authrequests[String(index)]
+                        group.addTask { [self] in
+                            try await self.uploadPartWithRetry(index: index, descriptor: descriptor,
+                                                               chunkSize: chunkSize, length: length,
+                                                          docid: initResponse.docid, rev: initResponse.rev,
+                                                          uploadid: initResponse.uploadid, entry: entry,
+                                                          session: uploadSession, isCancelled: isCancelled)
+                        }
+                    }
+                    guard let (index, etag, size) = try await group.next() else { break }
+                    inFlight -= 1
+                    partInfo[String(index)] = [etag, size]
+                    completedBytes += Int64(size)
+                    reporter.report(done: completedBytes)
                 }
             }
-            var etag: String?
-            var lastError: Error?
-            let http = self.http
-            for _ in 0..<3 {
-                if let isCancelled, await isCancelled() { throw CancellationError() }
-                do {
-                    let (_, response) = try await CancellableOperation.run(isCancelled: isCancelled) {
-                        try await http.upload(for: request, from: chunk)
-                    }
-                    guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
-                        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                        throw APIError(status: status, code: nil, message: L10n.t("上传分片失败 (HTTP \(status))", "Part upload failed (HTTP \(status))"))
-                    }
-                    etag = httpResponse.value(forHTTPHeaderField: "Etag") ?? ""
-                    if etag?.isEmpty ?? true {
-                        throw APIError(status: 0, code: nil, message: L10n.t("分片响应缺少 ETag", "Part response is missing the ETag"))
-                    }
-                    lastError = nil
-                    break
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    lastError = error
-                }
-            }
-            if let lastError { throw lastError }
-            partinfo["\(index)"] = [etag ?? "", chunk.count]
+            batchStart = batchEnd + 1
         }
+        reporter.report(done: length, force: true)
         if let isCancelled, await isCancelled() { throw CancellationError() }
         let completeData = try await sendRawBody("POST", "/file/oscompleteupload",
-                                                 body: ["partinfo": partinfo, "docid": initResponse.docid,
+                                                 body: ["partinfo": partInfo, "docid": initResponse.docid,
                                                         "rev": initResponse.rev, "uploadid": initResponse.uploadid])
-        guard let multipart = String(data: completeData, encoding: .utf8) else {
-            throw APIError(status: 0, code: nil, message: L10n.t("上传完成响应无效", "Invalid upload completion response"))
-        }
-        let xmlStart = multipart.range(of: "<CompleteMultipartUpload>")
-        let xmlEnd = multipart.range(of: "</CompleteMultipartUpload>")
-        let jsonMatch = multipart.range(of: #"\{\s*"authrequest"\s*:\s*\[.*?\]\s*\}"#, options: .regularExpression)
-        guard let xmlStart, let xmlEnd, let jsonMatch else {
-            throw APIError(status: 0, code: nil, message: L10n.t("上传完成响应解析失败", "Could not parse the upload completion response"))
-        }
-        let xml = String(multipart[xmlStart.lowerBound..<xmlEnd.upperBound])
-        guard let jsonData = String(multipart[jsonMatch]).data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-              let authrequest = object["authrequest"] as? [String], authrequest.count >= 2,
-              let finalizeURL = URL(string: authrequest[1]) else {
-            throw APIError(status: 0, code: nil, message: L10n.t("上传完成地址无效", "Invalid upload completion address"))
+        guard let multipart = String(data: completeData, encoding: .utf8),
+              let parsed = Self.parseCompleteResponse(multipart),
+              let finalizeURL = URL(string: parsed.authrequest[1]) else {
+            throw APIError(status: 0, code: nil,
+                           message: L10n.t("上传完成响应解析失败", "Could not parse the upload completion response"))
         }
         var finalize = URLRequest(url: finalizeURL)
-        finalize.httpMethod = authrequest[0]
-        for line in authrequest.dropFirst(2) {
+        finalize.httpMethod = parsed.authrequest[0]
+        finalize.timeoutInterval = 120
+        for line in parsed.authrequest.dropFirst(2) {
             if let range = line.range(of: ": ") {
                 let header = String(line[..<range.lowerBound])
                 if header.lowercased() == "x-as-userid" { continue }
                 finalize.setValue(String(line[range.upperBound...]), forHTTPHeaderField: header)
             }
         }
-        finalize.httpBody = Data(xml.utf8)
+        finalize.httpBody = Data(parsed.xml.utf8)
         if let isCancelled, await isCancelled() { throw CancellationError() }
-        let http = self.http
-        let (finalizeData, finalizeResponse) = try await CancellableOperation.run(isCancelled: isCancelled) {
-            try await http.data(for: finalize)
+        let finalizeData: Data
+        let finalizeResponse: URLResponse
+        do {
+            (finalizeData, finalizeResponse) = try await CancellableOperation.run(isCancelled: isCancelled) {
+                try await uploadSession.data(for: finalize)
+            }
+        } catch let error as URLError where Self.isTransient(error) {
+            (finalizeData, finalizeResponse) = try await uploadSession.data(for: finalize)
         }
         guard let finalizeHTTP = finalizeResponse as? HTTPURLResponse, (200..<300).contains(finalizeHTTP.statusCode) else {
             let status = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
@@ -526,6 +569,158 @@ public actor BHPanClient: RemoteAPI {
         if let isCancelled, await isCancelled() { throw CancellationError() }
         _ = try await send("POST", "/file/osendupload", body: ["docid": initResponse.docid, "rev": initResponse.rev])
         return UploadedFile(docid: initResponse.docid, rev: initResponse.rev, size: length, name: name)
+    }
+
+    private func makeUploadSession() -> URLSession {
+        let config = (http.configuration.copy() as? URLSessionConfiguration) ?? URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 3600
+        return URLSession(configuration: config)
+    }
+
+    private func signedParts(docid: String, rev: String, uploadid: String, first: Int, last: Int) async throws -> [String: [String]] {
+        let data = try await send("POST", "/file/osuploadpart",
+                                  body: ["docid": docid, "rev": rev, "uploadid": uploadid, "parts": "\(first)-\(last)"])
+        struct PartsResponse: Decodable { let authrequests: [String: [String]] }
+        return try JSONDecoder().decode(PartsResponse.self, from: data).authrequests
+    }
+
+    private func uploadPartWithRetry(index: Int, descriptor: Int32, chunkSize: Int, length: Int64,
+                                     docid: String, rev: String,
+                                     uploadid: String, entry: [String]?, session: URLSession,
+                                     isCancelled: (@Sendable () async -> Bool)?) async throws -> (Int, String, Int) {
+        let chunk = try Self.readPart(descriptor: descriptor, index: index, chunkSize: chunkSize, length: length)
+        var current = entry
+        var resigns = 0
+        var failures = 0
+        while true {
+            try Task.checkCancellation()
+            if let isCancelled, await isCancelled() { throw CancellationError() }
+            guard let entry = current, entry.count >= 2, let url = URL(string: entry[1]) else {
+                throw APIError(status: 0, code: nil, message: L10n.t("分片上传地址无效", "Invalid part upload address"))
+            }
+            var request = URLRequest(url: url)
+            request.httpMethod = entry[0]
+            request.timeoutInterval = 120
+            for line in entry.dropFirst(2) {
+                if let range = line.range(of: ": ") {
+                    let header = String(line[..<range.lowerBound])
+                    if header.lowercased() == "x-as-userid" { continue }
+                    request.setValue(String(line[range.upperBound...]), forHTTPHeaderField: header)
+                }
+            }
+            do {
+                let (responseData, response) = try await CancellableOperation.run(isCancelled: isCancelled) {
+                    try await session.upload(for: request, from: chunk)
+                }
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    throw APIError(status: 0, code: nil, message: L10n.t("无效响应", "Invalid response"))
+                }
+                let status = httpResponse.statusCode
+                if (200..<300).contains(status) {
+                    guard let etag = httpResponse.value(forHTTPHeaderField: "ETag"), !etag.isEmpty else {
+                        throw APIError(status: 0, code: nil, message: L10n.t("分片响应缺少 ETag", "Part response is missing the ETag"))
+                    }
+                    return (index, etag, chunk.count)
+                }
+                if (status == 401 || status == 403) && resigns < 2 {
+                    // Signature expired mid-upload: request a fresh URL for this part.
+                    resigns += 1
+                    let fresh = try await signedParts(docid: docid, rev: rev, uploadid: uploadid, first: index, last: index)
+                    if let replacement = fresh[String(index)] {
+                        current = replacement
+                        continue
+                    }
+                }
+                let detail = String(decoding: responseData.prefix(160), as: UTF8.self)
+                let base = L10n.t("上传分片失败 (HTTP \(status))", "Part upload failed (HTTP \(status))")
+                throw APIError(status: status, code: nil, message: detail.isEmpty ? base : base + ": " + detail)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if let isCancelled, await isCancelled() { throw CancellationError() }
+                guard Self.isRetryableUploadFailure(error), failures < 3 else { throw error }
+                failures += 1
+                let delay = UInt64(failures) * 500_000_000
+                do {
+                    try await Task.sleep(nanoseconds: delay)
+                } catch {
+                    throw CancellationError()
+                }
+            }
+        }
+    }
+
+    static func isRetryableUploadFailure(_ error: Error) -> Bool {
+        if let api = error as? APIError {
+            return api.status == 0 || api.status == 408 || api.status == 429 || api.status >= 500
+        }
+        if let urlError = error as? URLError { return isTransient(urlError) }
+        return false
+    }
+
+    static func readPart(descriptor: Int32, index: Int, chunkSize: Int, length: Int64) throws -> Data {
+        let offset = Int64(index - 1) * Int64(chunkSize)
+        let remaining = length - offset
+        guard remaining > 0 else { return Data() }
+        let want = Int(min(Int64(chunkSize), remaining))
+        var data = Data(count: want)
+        var filled = 0
+        while filled < want {
+            let count = data.withUnsafeMutableBytes { buffer -> Int in
+                guard let base = buffer.baseAddress else { return 0 }
+                return pread(descriptor, base.advanced(by: filled), want - filled, off_t(offset + Int64(filled)))
+            }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            if count == 0 { break }
+            filled += count
+        }
+        guard filled == want else {
+            throw APIError(status: 0, code: nil,
+                           message: L10n.t("读取本地文件失败", "Could not read the local file"))
+        }
+        return data
+    }
+
+    /// The completion response is multipart/mixed: the XML body plus a JSON
+    /// `{"authrequest": [...]}` block (possibly pretty-printed across lines).
+    static func parseCompleteResponse(_ multipart: String) -> (xml: String, authrequest: [String])? {
+        guard let xmlStart = multipart.range(of: "<CompleteMultipartUpload>"),
+              let xmlEnd = multipart.range(of: "</CompleteMultipartUpload>") else { return nil }
+        let xml = String(multipart[xmlStart.lowerBound..<xmlEnd.upperBound])
+        guard let key = multipart.range(of: "\"authrequest\""),
+              let start = multipart[..<key.lowerBound].lastIndex(of: "{") else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var end: String.Index?
+        var cursor = start
+        while cursor < multipart.endIndex {
+            let character = multipart[cursor]
+            if inString {
+                if escaped { escaped = false }
+                else if character == "\\" { escaped = true }
+                else if character == "\"" { inString = false }
+            } else if character == "\"" {
+                inString = true
+            } else if character == "{" {
+                depth += 1
+            } else if character == "}" {
+                depth -= 1
+                if depth == 0 {
+                    end = multipart.index(after: cursor)
+                    break
+                }
+            }
+            cursor = multipart.index(after: cursor)
+        }
+        guard let end,
+              let object = try? JSONSerialization.jsonObject(with: Data(multipart[start..<end].utf8)) as? [String: Any],
+              let authrequest = object["authrequest"] as? [String], authrequest.count >= 2 else { return nil }
+        return (xml, authrequest)
     }
 
     public func download(docid: String, to destination: URL) async throws -> Int64 {
@@ -699,8 +894,33 @@ public actor BHPanClient: RemoteAPI {
             let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             return (nil, text.isEmpty ? nil : String(text.prefix(160)))
         }
-        let code = object["code"] as? Int
-        let message = (object["message"] as? String) ?? (object["msg"] as? String) ?? (object["causemsg"] as? String)
+        let (code, message) = (object["code"] as? Int, (object["message"] as? String) ?? (object["msg"] as? String) ?? (object["causemsg"] as? String))
         return (code, message)
+    }
+}
+
+/// Throttles upload progress callbacks (at most ~2/s) across concurrent part tasks.
+final class UploadProgressReporter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let total: Int64
+    private let progress: (@Sendable (Int64, Int64) -> Void)?
+    private var lastReport: Double = 0
+
+    init(total: Int64, progress: (@Sendable (Int64, Int64) -> Void)?) {
+        self.total = total
+        self.progress = progress
+    }
+
+    func report(done: Int64, force: Bool = false) {
+        guard let progress else { return }
+        let now = Date().timeIntervalSince1970
+        lock.lock()
+        if !force && now - lastReport < 0.4 {
+            lock.unlock()
+            return
+        }
+        lastReport = now
+        lock.unlock()
+        progress(min(done, total), total)
     }
 }

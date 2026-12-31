@@ -1,4 +1,5 @@
 import Foundation
+import BHPanCore
 
 enum Fmt {
     static func bytes(_ value: Int64) -> String {
@@ -42,5 +43,13 @@ enum Fmt {
         formatter.dateStyle = .short
         formatter.timeStyle = .short
         return formatter.string(from: date)
+    }
+
+    static func relative(_ date: Date, now: Date = Date()) -> String {
+        let seconds = Int(max(now.timeIntervalSince(date), 0))
+        if seconds < 60 { return L10n.t("刚刚", "Just now") }
+        if seconds < 3600 { return L10n.t("\(seconds / 60) 分钟前", "\(seconds / 60) min ago") }
+        if seconds < 86400 { return L10n.t("\(seconds / 3600) 小时前", "\(seconds / 3600) h ago") }
+        return L10n.t("\(seconds / 86400) 天前", "\(seconds / 86400) d ago")
     }
 }

@@ -391,35 +391,94 @@ public extension RemoteAPI {
 public extension BHPanClient {
     func uploadResolvingConflict(parentDocid: String?, name: String, existingDocid: String, cachedRev: String,
                                  fileURL: URL, length: Int64,
-                                 isCancelled: (@Sendable () async -> Bool)?) async throws -> ConflictUploadOutcome {
+                                 isCancelled: (@Sendable () async -> Bool)?,
+                                 progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> ConflictUploadOutcome {
         if let parentDocid, let remote = try? await listDir(docid: parentDocid),
            UploadConflict.hasConflict(remote: remote, existingDocid: existingDocid, cachedRev: cachedRev) {
             let copyName = UploadConflict.name(for: name)
             let uploaded = try await uploadCancellable(parent: parentDocid, name: copyName, existingDocId: nil,
-                                                       fileURL: fileURL, length: length, isCancelled: isCancelled)
+                                                       fileURL: fileURL, length: length, isCancelled: isCancelled,
+                                                       progress: progress)
             return .conflictCopy(uploaded, name: copyName)
         }
         let uploaded = try await uploadCancellable(parent: parentDocid ?? existingDocid, name: name,
                                                    existingDocId: existingDocid, fileURL: fileURL, length: length,
-                                                   isCancelled: isCancelled)
+                                                   isCancelled: isCancelled, progress: progress)
         return .overwritten(uploaded)
     }
 
     /// Recursively uploads a local directory under `parentDocid`, creating a uniquely named folder.
     func uploadDirectory(at localDir: URL, parentDocid: String) async throws -> String {
+        try await uploadDirectory(at: localDir, parentDocid: parentDocid, progress: nil, isCancelled: nil)
+    }
+
+    func uploadDirectory(at localDir: URL, parentDocid: String,
+                         progress: (@Sendable (Int64, Int64) -> Void)?,
+                         isCancelled: (@Sendable () async -> Bool)? = nil) async throws -> String {
         let name = try await ShareLinkImporter.uniqueName(base: localDir.lastPathComponent, in: parentDocid, api: self)
         let docid = try await createDir(parent: parentDocid, name: name)
+        let counter = UploadByteCounter()
+        let total = Self.directorySize(at: localDir)
+        progress?(0, max(total, 1))
+        try await uploadDirectoryContents(at: localDir, parentDocid: docid, total: max(total, 1),
+                                          counter: counter, progress: progress, isCancelled: isCancelled)
+        return docid
+    }
+
+    private static func directorySize(at directory: URL) -> Int64 {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+                                             options: [.skipsHiddenFiles]) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in enumerator {
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            if values?.isRegularFile == true { total += Int64(values?.fileSize ?? 0) }
+        }
+        return total
+    }
+
+    private func uploadDirectoryContents(at localDir: URL, parentDocid: String, total: Int64,
+                                         counter: UploadByteCounter,
+                                         progress: (@Sendable (Int64, Int64) -> Void)?,
+                                         isCancelled: (@Sendable () async -> Bool)?) async throws {
         let children = try FileManager.default.contentsOfDirectory(at: localDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
         for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            try Task.checkCancellation()
+            if let isCancelled, await isCancelled() { throw CancellationError() }
             let values = try child.resourceValues(forKeys: [.isDirectoryKey])
             if values.isDirectory == true {
-                _ = try await uploadDirectory(at: child, parentDocid: docid)
+                let name = try await ShareLinkImporter.uniqueName(base: child.lastPathComponent, in: parentDocid, api: self)
+                let docid = try await createDir(parent: parentDocid, name: name)
+                try await uploadDirectoryContents(at: child, parentDocid: docid, total: total, counter: counter,
+                                                  progress: progress, isCancelled: isCancelled)
             } else {
                 let size = (try FileManager.default.attributesOfItem(atPath: child.path)[.size] as? NSNumber)?.int64Value ?? 0
-                _ = try await upload(parent: docid, name: child.lastPathComponent, existingDocId: nil, fileURL: child, length: size)
+                let name = child.lastPathComponent
+                _ = try await uploadCancellable(parent: parentDocid, name: name, existingDocId: nil,
+                                                fileURL: child, length: size, isCancelled: isCancelled,
+                                                progress: { done, _ in
+                    let overall = counter.base + done
+                    progress?(overall, total)
+                })
+                counter.advance(by: size)
+                progress?(counter.base, total)
             }
         }
-        return docid
+    }
+}
+
+final class UploadByteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int64 = 0
+
+    var base: Int64 {
+        lock.lock(); defer { lock.unlock() }
+        return value
+    }
+
+    func advance(by bytes: Int64) {
+        lock.lock(); defer { lock.unlock() }
+        value += bytes
     }
 }
 

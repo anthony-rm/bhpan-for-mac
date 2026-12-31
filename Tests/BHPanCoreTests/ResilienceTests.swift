@@ -106,7 +106,236 @@ struct ResilienceTests {
         #expect(active.bytesDone == 40)
         #expect(active.size == 200)
         store.end(id, ok: true)
-        #expect(store.snapshot().recent.first?.bytesDone == 40)
+        #expect(store.snapshot().recent.first?.bytesDone == 200)
+        let failedID = store.begin(kind: .upload, name: "fail.bin", size: 10)
+        store.end(failedID, ok: false, error: "HTTP 403")
+        #expect(store.snapshot().recent.first?.error == "HTTP 403")
+    }
+
+    @Test func readPartSlicesFileByChunk() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("data.bin")
+        let payload = Data((0..<10).map { UInt8($0) })
+        try payload.write(to: url)
+        let fd = open(url.path, O_RDONLY)
+        defer { close(fd) }
+        #expect(try BHPanClient.readPart(descriptor: fd, index: 1, chunkSize: 4, length: 10) == Data(payload[0..<4]))
+        #expect(try BHPanClient.readPart(descriptor: fd, index: 2, chunkSize: 4, length: 10) == Data(payload[4..<8]))
+        #expect(try BHPanClient.readPart(descriptor: fd, index: 3, chunkSize: 4, length: 10) == Data(payload[8..<10]))
+    }
+
+    @Test func completeResponseParsesMultilineAuthrequest() throws {
+        let body = """
+        --bnd
+        Content-Type: text/xml
+
+        <CompleteMultipartUpload><Part><PartNumber>1</PartNumber></Part></CompleteMultipartUpload>
+        --bnd
+        Content-Type: application/json
+
+        {
+          "authrequest": ["PUT", "https://up.test/finalize", "Content-Type: application/xml"]
+        }
+        --bnd--
+        """
+        let parsed = try #require(BHPanClient.parseCompleteResponse(body))
+        #expect(parsed.xml.hasPrefix("<CompleteMultipartUpload>"))
+        #expect(parsed.authrequest == ["PUT", "https://up.test/finalize", "Content-Type: application/xml"])
+    }
+
+    @Test func multipartUploadSignsPartsInBatchesAndReportsProgress() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defer { StubURLProtocol.reset() }
+        let payload = Data((0..<10).map { UInt8($0) })
+        let url = dir.appendingPathComponent("ten.bin")
+        try payload.write(to: url)
+        let (client, session) = makeStubClient()
+        defer { session.invalidateAndCancel() }
+        StubURLProtocol.handler = { request in
+            if (request.url?.path ?? "").hasSuffix("/file/osuploadpart") {
+                let state = UploadStubState.shared
+                let batch = state.batchIndex
+                state.batchIndex += 1
+                let ranges = [Array(1...2), Array(3...4), [5]]
+                var map: [String: [String]] = [:]
+                for index in ranges[min(batch, ranges.count - 1)] {
+                    map[String(index)] = ["PUT", "https://up.test/part/\(index)?sig=batch\(batch)",
+                                          "Content-Type: application/octet-stream"]
+                }
+                let data = try! JSONSerialization.data(withJSONObject: ["authrequests": map])
+                return StubResponse(status: 200, headers: [:], chunks: [data])
+            }
+            if (request.url?.path ?? "").hasSuffix("/file/osinitmultiupload") {
+                return StubResponse(status: 200, headers: [:],
+                                    chunks: [Data(#"{"uploadid":"u1","docid":"gns://LIB/NEW","rev":"r1"}"#.utf8)])
+            }
+            if (request.url?.path ?? "").hasSuffix("/file/oscompleteupload") {
+                let body = """
+                --bnd
+                Content-Type: text/xml
+
+                <CompleteMultipartUpload><Part><PartNumber>1</PartNumber></Part></CompleteMultipartUpload>
+                --bnd
+                Content-Type: application/json
+
+                {
+                  "authrequest": ["PUT", "https://up.test/finalize", "Content-Type: application/xml"]
+                }
+                --bnd--
+                """
+                return StubResponse(status: 200, headers: ["Content-Type": "multipart/mixed"], chunks: [Data(body.utf8)])
+            }
+            if (request.url?.path ?? "").contains("/finalize") {
+                return StubResponse(status: 200, headers: [:], chunks: [])
+            }
+            if (request.url?.path ?? "").hasSuffix("/file/osendupload") {
+                return StubResponse(status: 200, headers: [:], chunks: [Data("{}".utf8)])
+            }
+            if (request.url?.path ?? "").hasPrefix("/part/") {
+                let index = (request.url?.path ?? "").replacingOccurrences(of: "/part/", with: "")
+                return StubResponse(status: 200, headers: ["ETag": "etag-\(index)"], chunks: [])
+            }
+            return StubResponse(status: 404, headers: [:], chunks: [])
+        }
+        UploadStubState.shared.batchIndex = 0
+        let progress = ProgressRecorder()
+        let uploaded = try await client.uploadChunked(parent: "gns://LIB", name: "ten.bin", existingDocId: nil,
+                                                      fileURL: url, length: 10, isCancelled: nil,
+                                                      progress: { done, total in progress.record(done: done, total: total) },
+                                                      chunkSize: 2, partBatchSize: 2, maxConcurrentParts: 1)
+        #expect(uploaded.docid == "gns://LIB/NEW")
+        #expect(progress.last?.done == 10)
+        #expect(progress.last?.total == 10)
+        let partRequests = StubURLProtocol.requests.filter { ($0.url?.path ?? "").hasPrefix("/part/") }
+        #expect(partRequests.count == 5)
+        let signRequests = StubURLProtocol.requests.filter { ($0.url?.path ?? "").hasSuffix("/file/osuploadpart") }
+        #expect(signRequests.count == 3)
+    }
+
+    @Test func multipartUploadResignsWhenPartSignatureExpired() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defer { StubURLProtocol.reset() }
+        let payload = Data("01234567".utf8)
+        let url = dir.appendingPathComponent("eight.bin")
+        try payload.write(to: url)
+        UploadStubState.shared.batchIndex = 0
+        let state = UploadResignState()
+        StubURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/file/osinitmultiupload") {
+                return StubResponse(status: 200, headers: [:],
+                                    chunks: [Data(#"{"uploadid":"u1","docid":"gns://LIB/NEW","rev":"r1"}"#.utf8)])
+            }
+            if path.hasSuffix("/file/osuploadpart") {
+                let resign = state.registerSign()
+                let indexes = resign == 1 ? [1, 2] : [2]
+                var map: [String: [String]] = [:]
+                for index in indexes {
+                    map[String(index)] = ["PUT", "https://up.test/part/\(index)?sig=\(resign)",
+                                          "Content-Type: application/octet-stream"]
+                }
+                let data = try! JSONSerialization.data(withJSONObject: ["authrequests": map])
+                return StubResponse(status: 200, headers: [:], chunks: [data])
+            }
+            if path.hasSuffix("/file/oscompleteupload") {
+                let body = """
+                --bnd
+                Content-Type: text/xml
+
+                <CompleteMultipartUpload><Part><PartNumber>1</PartNumber></Part></CompleteMultipartUpload>
+                --bnd
+                Content-Type: application/json
+
+                {"authrequest": ["PUT", "https://up.test/finalize"]}
+                --bnd--
+                """
+                return StubResponse(status: 200, headers: [:], chunks: [Data(body.utf8)])
+            }
+            if path.contains("/finalize") {
+                return StubResponse(status: 200, headers: [:], chunks: [])
+            }
+            if path.hasSuffix("/file/osendupload") {
+                return StubResponse(status: 200, headers: [:], chunks: [Data("{}".utf8)])
+            }
+            if path.hasPrefix("/part/") {
+                let query = request.url?.query ?? ""
+                if query.contains("sig=1") && path.hasSuffix("/part/2") {
+                    return StubResponse(status: 403, headers: [:], chunks: [Data("expired".utf8)])
+                }
+                let index = path.replacingOccurrences(of: "/part/", with: "")
+                return StubResponse(status: 200, headers: ["ETag": "etag-\(index)"], chunks: [])
+            }
+            return StubResponse(status: 404, headers: [:], chunks: [])
+        }
+        let (client, session) = makeStubClient()
+        defer { session.invalidateAndCancel() }
+        let uploaded = try await client.uploadChunked(parent: "gns://LIB", name: "eight.bin", existingDocId: nil,
+                                                      fileURL: url, length: 8, isCancelled: nil, progress: nil,
+                                                      chunkSize: 4, partBatchSize: 2, maxConcurrentParts: 1)
+        #expect(uploaded.docid == "gns://LIB/NEW")
+        #expect(state.signCalls == 2)
+        let partPaths = StubURLProtocol.requests.filter { ($0.url?.path ?? "").hasPrefix("/part/") }
+            .compactMap { $0.url?.absoluteString }
+        #expect(partPaths.contains("https://up.test/part/2?sig=1"))
+        #expect(partPaths.contains("https://up.test/part/2?sig=2"))
+    }
+
+    @Test func multipartUploadRetriesServerFailure() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defer { StubURLProtocol.reset() }
+        let payload = Data("0123".utf8)
+        let url = dir.appendingPathComponent("four.bin")
+        try payload.write(to: url)
+        let attempts = AttemptCounter()
+        StubURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/file/osinitmultiupload") {
+                return StubResponse(status: 200, headers: [:],
+                                    chunks: [Data(#"{"uploadid":"u1","docid":"gns://LIB/NEW","rev":"r1"}"#.utf8)])
+            }
+            if path.hasSuffix("/file/osuploadpart") {
+                return StubResponse(status: 200, headers: [:],
+                                    chunks: [Data(#"{"authrequests":{"1":["PUT","https://up.test/part/1"]}}"#.utf8)])
+            }
+            if path.hasSuffix("/file/oscompleteupload") {
+                let body = """
+                --bnd
+                Content-Type: text/xml
+
+                <CompleteMultipartUpload><Part><PartNumber>1</PartNumber></Part></CompleteMultipartUpload>
+                --bnd
+                Content-Type: application/json
+
+                {"authrequest": ["PUT", "https://up.test/finalize"]}
+                --bnd--
+                """
+                return StubResponse(status: 200, headers: [:], chunks: [Data(body.utf8)])
+            }
+            if path.contains("/finalize") {
+                return StubResponse(status: 200, headers: [:], chunks: [])
+            }
+            if path.hasSuffix("/file/osendupload") {
+                return StubResponse(status: 200, headers: [:], chunks: [Data("{}".utf8)])
+            }
+            if path.hasPrefix("/part/") {
+                if attempts.increment() == 1 {
+                    return StubResponse(status: 503, headers: [:], chunks: [Data("busy".utf8)])
+                }
+                return StubResponse(status: 200, headers: ["ETag": "etag-1"], chunks: [])
+            }
+            return StubResponse(status: 404, headers: [:], chunks: [])
+        }
+        let (client, session) = makeStubClient()
+        defer { session.invalidateAndCancel() }
+        let uploaded = try await client.uploadChunked(parent: "gns://LIB", name: "four.bin", existingDocId: nil,
+                                                      fileURL: url, length: 4, isCancelled: nil, progress: nil,
+                                                      chunkSize: 4, partBatchSize: 1, maxConcurrentParts: 1)
+        #expect(uploaded.docid == "gns://LIB/NEW")
+        #expect(attempts.value == 2)
     }
 
     private func makeExpiredStubClient() -> (client: BHPanClient, session: URLSession) {
@@ -267,6 +496,33 @@ struct StubResponse {
     var chunks: [Data]
     var failure: Error?
     var immediateFailure: Error? = nil
+}
+
+final class UploadStubState: @unchecked Sendable {
+    static let shared = UploadStubState()
+    private let lock = NSLock()
+    private var index = 0
+
+    var batchIndex: Int {
+        get { lock.lock(); defer { lock.unlock() }; return index }
+        set { lock.lock(); index = newValue; lock.unlock() }
+    }
+}
+
+final class UploadResignState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    func registerSign() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        calls += 1
+        return calls
+    }
+
+    var signCalls: Int {
+        lock.lock(); defer { lock.unlock() }
+        return calls
+    }
 }
 
 final class StubURLProtocol: URLProtocol {

@@ -81,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             } else {
                 symbol = "arrow.up.arrow.down.circle"
             }
+        } else if let flash = model.flashTransfer {
+            symbol = flash.ok == true ? "checkmark.circle" : "exclamationmark.icloud"
         } else if model.session == nil {
             symbol = "cloud"
         } else if model.sessionExpired {
@@ -97,6 +99,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         var tooltip = "bhpan — \(model.statusText)"
         if !model.activity.active.isEmpty {
             tooltip += " · " + L10n.t("\(model.activity.active.count) 项传输", "\(model.activity.active.count) transfers")
+        } else if let flash = model.flashTransfer {
+            let noun = flash.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+            let state = flash.ok == true
+                ? L10n.t("\(noun)完成", "\(noun) complete")
+                : L10n.t("\(noun)失败", "\(noun) failed")
+            tooltip += " · \(state) \(flash.name)"
         }
         statusItem.button?.toolTip = tooltip
     }
@@ -123,6 +131,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
+            for record in model.activity.active.prefix(4) {
+                let detail: String
+                if let done = record.bytesDone, record.size > 0 {
+                    detail = Fmt.percent(min(1, Double(done) / Double(record.size)))
+                } else if record.size > 0 {
+                    detail = Fmt.bytes(record.size)
+                } else {
+                    detail = ""
+                }
+                let title = detail.isEmpty ? "  \(record.name)" : "  \(record.name) — \(detail)"
+                let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                entry.isEnabled = false
+                entry.image = NSImage(systemSymbolName: record.kind == .download ? "arrow.down.circle" : "arrow.up.circle",
+                                      accessibilityDescription: nil)
+                menu.addItem(entry)
+            }
+            if model.activity.active.count > 4 {
+                let more = NSMenuItem(title: L10n.t("  …以及其他 \(model.activity.active.count - 4) 项",
+                                                    "  …and \(model.activity.active.count - 4) more"),
+                                      action: nil, keyEquivalent: "")
+                more.isEnabled = false
+                menu.addItem(more)
+            }
+        } else if let recent = model.activity.recent.first {
+            let cancelled = recent.cancelled == true
+            let ok = recent.ok == true
+            let noun = recent.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+            let state = cancelled
+                ? L10n.t("已取消", "Cancelled")
+                : (ok ? L10n.t("\(noun)完成", "\(noun) complete") : L10n.t("\(noun)失败", "\(noun) failed"))
+            let stamp = Fmt.clock(recent.endedDate ?? recent.startedDate)
+            let entry = NSMenuItem(title: "\(state)：\(recent.name) · \(stamp)", action: nil, keyEquivalent: "")
+            entry.isEnabled = false
+            let symbol = cancelled ? "slash.circle" : (ok ? "checkmark.circle" : "xmark.circle")
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(entry)
+        } else if model.session != nil && !model.sessionExpired && model.domainEnabled {
+            let entry = NSMenuItem(title: L10n.t("已是最新 · 检查于 \(Fmt.clock(model.lastCheckedAt))",
+                                                 "Up to date · checked \(Fmt.clock(model.lastCheckedAt))"),
+                                   action: nil, keyEquivalent: "")
+            entry.isEnabled = false
+            entry.image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: nil)
+            menu.addItem(entry)
         }
         if !model.favorites.isEmpty {
             menu.addItem(.separator())

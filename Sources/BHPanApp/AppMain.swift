@@ -52,12 +52,16 @@ enum BHPanAppMain {
                                                      name: "notes (conflict 2026-12-23 14.05.11).docx", isDir: false,
                                                      size: 2_000, rev: "r", modified: Date().timeIntervalSince1970, kind: .file)]
             model.activity = ActivityState(
-                active: [TransferRecord(kind: .download, name: "lecture.mp4", size: 120_000_000, bytesDone: 54_000_000)],
+                active: [
+                    TransferRecord(kind: .download, name: "lecture.mp4", size: 120_000_000, bytesDone: 54_000_000),
+                    TransferRecord(kind: .upload, name: "IMG_8479.MOV", size: 4_453_454_206, bytesDone: 1_500_000_000),
+                ],
                 recent: [
                     TransferRecord(kind: .upload, name: "notes.pdf", size: 2_000_000,
                                    endedAt: Date().timeIntervalSince1970, ok: true),
                     TransferRecord(kind: .download, name: "slides.pptx", size: 8_000_000,
-                                   endedAt: Date().timeIntervalSince1970, ok: false, itemIdentifier: "probe"),
+                                   endedAt: Date().timeIntervalSince1970, ok: false, itemIdentifier: "probe",
+                                   error: "HTTP 503"),
                 ]
             )
             for section in SettingsSection.allCases {

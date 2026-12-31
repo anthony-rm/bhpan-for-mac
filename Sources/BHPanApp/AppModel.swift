@@ -71,6 +71,8 @@ final class AppModel: ObservableObject {
     @Published var conflictCopies: [FinderItemRecord] = []
     @Published var diagnosticsMessage: String?
     @Published var searchHasMore = false
+    @Published var lastCheckedAt = Date()
+    @Published var flashTransfer: TransferRecord?
 
     let paths: BHPanPaths
     private let sessionStore: SessionStore
@@ -94,6 +96,7 @@ final class AppModel: ObservableObject {
     private var client: BHPanClient?
     private var expiryNotifiedFor: Int?
     private var sessionRefreshFailed = false
+    private var flashTask: Task<Void, Never>?
     private static let searchPageSize = 50
 
     var onStatusChange: (() -> Void)?
@@ -289,6 +292,18 @@ final class AppModel: ObservableObject {
             if record.ok != true || long {
                 Self.postTransferNotification(record)
             }
+            flashTransfer = record
+            onStatusChange?()
+            flashTask?.cancel()
+            let token = record.id
+            flashTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                if self.flashTransfer?.id == token {
+                    self.flashTransfer = nil
+                    self.onStatusChange?()
+                }
+            }
         }
     }
 
@@ -296,7 +311,13 @@ final class AppModel: ObservableObject {
         let ok = record.ok == true
         let noun = record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
         let title = ok ? L10n.t("\(noun)完成", "\(noun) complete") : L10n.t("\(noun)失败", "\(noun) failed")
-        postLocalNotification(id: record.id, title: title, body: record.name)
+        var body = record.name
+        if ok {
+            if record.size > 0 { body += " · \(Fmt.bytes(record.size))" }
+        } else if let error = record.error, !error.isEmpty {
+            body += " — \(error)"
+        }
+        postLocalNotification(id: record.id, title: title, body: body)
     }
 
     private static func postLocalNotification(id: String, title: String, body: String) {
@@ -330,7 +351,10 @@ final class AppModel: ObservableObject {
             client = BHPanClient(session: session, store: sessionStore)
         }
         do {
-            if let fresh = try await client?.quota() { quota = fresh }
+            if let fresh = try await client?.quota() {
+                quota = fresh
+                lastCheckedAt = Date()
+            }
             syncSessionFromStore()
         } catch {
             recordAPIError(error)
@@ -1050,29 +1074,71 @@ final class AppModel: ObservableObject {
     private func uploadPaths(_ urls: [URL]) {
         guard let session else { return }
         updateStatus(L10n.t("上传中…", "Uploading…"))
-        Task {
+        let activityStore = self.activityStore
+        let cancelStore = CancelRequestStore(paths: paths)
+        Task { [weak self] in
+            guard let self else { return }
+            let api = self.client ?? BHPanClient(session: session, store: self.sessionStore)
+            self.client = api
+            var failure: String?
             do {
-                let api = client ?? BHPanClient(session: session, store: sessionStore)
-                client = api
                 let libraries = try await api.allLibraries()
                 guard let personal = libraries.first(where: { $0.category == .personal }) ?? libraries.first else { return }
                 for url in urls {
                     let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                    if isDir {
-                        _ = try await api.uploadDirectory(at: url, parentDocid: personal.id)
-                    } else {
-                        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-                        let name = try await ShareLinkImporter.uniqueName(base: url.lastPathComponent, in: personal.id, api: api)
-                        _ = try await api.upload(parent: personal.id, name: name, existingDocId: nil, fileURL: url, length: size)
+                    let name = url.lastPathComponent
+                    let size = isDir ? 0 : ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0)
+                    let transfer = activityStore.begin(kind: .upload, name: name, size: size)
+                    let progress: @Sendable (Int64, Int64) -> Void = { done, total in
+                        activityStore.progress(transfer, done: done, total: total)
+                    }
+                    let isCancelled: @Sendable () async -> Bool = {
+                        cancelStore.isRequested(transfer) || Task.isCancelled
+                    }
+                    do {
+                        if isDir {
+                            _ = try await api.uploadDirectory(at: url, parentDocid: personal.id, progress: progress,
+                                                              isCancelled: isCancelled)
+                        } else {
+                            let unique = try await ShareLinkImporter.uniqueName(base: name, in: personal.id, api: api)
+                            _ = try await api.uploadCancellable(parent: personal.id, name: unique, existingDocId: nil,
+                                                                fileURL: url, length: size,
+                                                                isCancelled: isCancelled, progress: progress)
+                        }
+                        cancelStore.clear(transfer)
+                        activityStore.end(transfer, ok: true)
                         FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
+                    } catch is CancellationError {
+                        cancelStore.clear(transfer)
+                        activityStore.end(transfer, ok: false, cancelled: true)
+                    } catch {
+                        cancelStore.clear(transfer)
+                        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        activityStore.end(transfer, ok: false, error: message)
+                        failure = message
+                        self.lastError = message
+                        self.recordAPIError(error)
                     }
                 }
                 FinderLocation.signalChange(extra: [personal.id, FinderIdentifiers.stableIdentifier(forDocid: personal.id)])
-                updateStatus(statusLine())
+                await self.refreshQuota()
             } catch {
-                lastError = error.localizedDescription
-                recordAPIError(error)
-                updateStatus(error.localizedDescription)
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                failure = message
+                self.lastError = message
+                self.recordAPIError(error)
+            }
+            self.updateStatus(failure ?? self.statusLine())
+            if failure == nil { self.lastError = nil }
+            self.onStatusChange?()
+        }
+    }
+
+    func revealTransfer(_ record: TransferRecord) {
+        guard let identifier = record.itemIdentifier else { return }
+        Task {
+            if let url = await FinderLocation.visibleURL(for: identifier) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         }
     }

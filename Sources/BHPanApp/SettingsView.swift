@@ -170,8 +170,10 @@ struct SettingsView: View {
             .help(L10n.t("刷新", "Refresh"))
         case .transfers:
             if !model.activity.active.isEmpty {
-                StatusPill(text: L10n.t("\(model.activity.active.count) 项", "\(model.activity.active.count) active"),
+                StatusPill(text: L10n.t("正在传输 \(model.activity.active.count) 项", "\(model.activity.active.count) transferring"),
                            color: AppTheme.brand)
+            } else if model.session != nil {
+                StatusPill(text: L10n.t("已是最新", "Up to date"), color: AppTheme.good)
             }
         case .sharing:
             Button {
@@ -234,10 +236,13 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: DesignSpacing.medium) {
             HStack(spacing: DesignSpacing.medium) {
                 IconTile(systemName: "person.fill", tint: AppTheme.brand, size: DesignSize.headerTile)
-                Text(accountName)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: DesignSpacing.tight) {
+                    Text(accountName)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    accountStatusPill
+                }
                 Spacer(minLength: DesignSpacing.base)
                 Button(L10n.t("退出登录", "Sign out")) {
                     model.logout()
@@ -263,10 +268,62 @@ struct SettingsView: View {
                     QuotaBar(fraction: quota.fraction)
                 }
             }
+            if model.activity.active.isEmpty, let recent = model.activity.recent.first {
+                latestTransferLine(recent)
+            }
         }
         .padding(DesignSpacing.wide)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
+    }
+
+    @ViewBuilder private var accountStatusPill: some View {
+        if model.session != nil {
+            if !model.activity.active.isEmpty {
+                StatusPill(text: L10n.t("正在传输 \(model.activity.active.count) 项",
+                                        "\(model.activity.active.count) transferring"),
+                           color: AppTheme.brand)
+            } else if model.sessionExpired {
+                StatusPill(text: L10n.t("登录已过期", "Session expired"), color: AppTheme.warn)
+            } else if model.lastError != nil {
+                StatusPill(text: L10n.t("上次操作失败", "Last action failed"), color: DesignPalette.danger)
+            } else {
+                StatusPill(text: L10n.t("已是最新 · \(Fmt.clock(model.lastCheckedAt))",
+                                        "Up to date · \(Fmt.clock(model.lastCheckedAt))"),
+                           color: AppTheme.good)
+            }
+        }
+    }
+
+    private func latestTransferLine(_ record: TransferRecord) -> some View {
+        let cancelled = record.cancelled == true
+        let ok = record.ok == true
+        let color: Color = cancelled ? AppTheme.warn : (ok ? AppTheme.good : DesignPalette.danger)
+        return HStack(spacing: DesignSpacing.compact) {
+            Image(systemName: cancelled ? "slash.circle.fill" : (ok ? "checkmark.circle.fill" : "xmark.circle.fill"))
+                .foregroundStyle(color)
+            Text("\(transferStateText(record)) · \(record.name)")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: DesignSpacing.base)
+            Text(Fmt.relative(record.endedDate ?? record.startedDate))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .help(ok ? record.name : (record.error ?? record.name))
+    }
+
+    private func transferNoun(_ record: TransferRecord) -> String {
+        record.kind == .download ? L10n.t("下载", "Download") : L10n.t("上传", "Upload")
+    }
+
+    private func transferStateText(_ record: TransferRecord) -> String {
+        if record.cancelled == true { return L10n.t("已取消", "Cancelled") }
+        let noun = transferNoun(record)
+        return record.ok == true
+            ? L10n.t("\(noun)完成", "\(noun) complete")
+            : L10n.t("\(noun)失败", "\(noun) failed")
     }
 
     private var finderCard: some View {
@@ -383,7 +440,8 @@ struct SettingsView: View {
         let recent = Array(model.activity.recent.prefix(10))
         return VStack(alignment: .leading, spacing: DesignSpacing.wide) {
             if active.isEmpty && recent.isEmpty {
-                EmptyState(systemName: "arrow.up.arrow.down", title: L10n.t("暂无传输", "No transfers yet"))
+                EmptyState(systemName: "checkmark.circle",
+                           title: L10n.t("全部已是最新", "Everything is up to date"))
                     .frame(maxWidth: .infinity)
                     .nativeGlassCard(cornerRadius: DesignRadius.card)
             } else {
@@ -478,20 +536,28 @@ struct SettingsView: View {
                 .font(.system(size: DesignSize.glyphLarge))
                 .foregroundStyle(record.kind == .download ? AppTheme.brand : AppTheme.good)
                 .frame(width: DesignSize.rowIcon)
-            Text(record.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                Text(record.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let done = record.bytesDone, record.size > 0 {
+                    Text("\(Fmt.bytes(done)) / \(Fmt.bytes(record.size))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                } else if record.size > 0 {
+                    Text(Fmt.bytes(record.size))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
             Spacer(minLength: DesignSpacing.base)
             if let done = record.bytesDone, record.size > 0 {
                 ProgressView(value: min(Double(done), Double(record.size)), total: Double(record.size))
                     .frame(width: DesignSize.progressBar)
                 Text(Fmt.percent(min(1, Double(done) / Double(record.size))))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            } else if record.size > 0 {
-                Text(Fmt.bytes(record.size))
-                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -516,20 +582,31 @@ struct SettingsView: View {
     private func recentTransferRow(_ record: TransferRecord) -> some View {
         let cancelled = record.cancelled == true
         let ok = record.ok == true
+        let ended = record.endedDate ?? record.startedDate
         return HStack(spacing: DesignSpacing.base) {
-            Image(systemName: cancelled ? "slash.circle" : (ok ? "checkmark.circle" : "xmark.circle"))
+            Image(systemName: record.kind == .download ? "arrow.down.circle" : "arrow.up.circle")
                 .font(.system(size: DesignSize.glyphMedium))
-                .foregroundStyle(cancelled ? AppTheme.warn : (ok ? AppTheme.good : DesignPalette.danger))
+                .foregroundStyle(AppTheme.brand)
                 .frame(width: DesignSize.rowIcon)
             VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
                 Text(record.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if cancelled {
-                    Text(L10n.t("已取消", "Cancelled"))
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.warn)
+                HStack(spacing: DesignSpacing.compact) {
+                    Image(systemName: cancelled ? "slash.circle" : (ok ? "checkmark.circle.fill" : "xmark.circle.fill"))
+                        .foregroundStyle(cancelled ? AppTheme.warn : (ok ? AppTheme.good : DesignPalette.danger))
+                    Text(transferStateText(record))
+                        .foregroundStyle(cancelled ? AppTheme.warn : (ok ? Color.secondary : DesignPalette.danger))
+                    Text("· \(Fmt.relative(ended))")
+                        .foregroundStyle(.secondary)
+                    if !ok && !cancelled, let error = record.error, !error.isEmpty {
+                        Text("— \(error)")
+                            .foregroundStyle(DesignPalette.danger)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
+                .font(.caption)
             }
             Spacer(minLength: DesignSpacing.base)
             if record.size > 0 {
@@ -538,10 +615,13 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
-            Text(Fmt.clock(record.startedDate))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            if record.itemIdentifier != nil {
+                Button(L10n.t("显示", "Show")) {
+                    model.revealTransfer(record)
+                }
+                .nativeButton()
+                .controlSize(.small)
+            }
             if record.kind == .download && !cancelled && !ok && record.itemIdentifier != nil {
                 Button(L10n.t("重试", "Retry")) {
                     model.retryTransfer(record)
@@ -551,6 +631,7 @@ struct SettingsView: View {
             }
         }
         .padding(.vertical, DesignSpacing.base)
+        .help(Fmt.dateTime(ended))
     }
 
     // MARK: - Offline & Favorites
