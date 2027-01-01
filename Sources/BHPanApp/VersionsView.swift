@@ -73,14 +73,16 @@ final class RevisionsModel: ObservableObject {
 
 struct VersionsView: View {
     @ObservedObject var model: RevisionsModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             AppBackdrop()
-            VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+            VStack(alignment: .leading, spacing: DesignSpacing.large) {
                 PageHeader(title: L10n.t("版本历史", "Version History"), subtitle: model.name) {
                     if !model.revisions.isEmpty {
                         CountBadge(text: "\(model.revisions.count)")
+                            .nativeNumericTextTransition()
                     }
                 }
                 if model.loading && !model.revisions.isEmpty {
@@ -88,14 +90,18 @@ struct VersionsView: View {
                         .progressViewStyle(.linear)
                 }
                 content
+                    .transition(.opacity)
             }
             .padding(.top, DesignSpacing.chromeTop)
-            .padding(.horizontal, DesignSpacing.windowEdge)
-            .padding(.bottom, DesignSpacing.windowBottom)
+            .padding(.horizontal, DesignSpacing.xl)
+            .padding(.bottom, DesignSpacing.xl)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minWidth: 540, minHeight: 380)
         .tint(AppTheme.brand)
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.revisions)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.loading)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.message)
     }
 
     @ViewBuilder private var content: some View {
@@ -116,11 +122,13 @@ struct VersionsView: View {
         } else {
             if let message = model.message {
                 StatusLine(text: message, isError: model.messageIsError)
+                    .transition(.opacity)
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(model.revisions.enumerated()), id: \.offset) { index, revision in
                         row(index: index, revision: revision)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                         if index < model.revisions.count - 1 {
                             Divider().padding(.leading, DesignSpacing.medium * 2 + 34)
                         }
@@ -140,7 +148,7 @@ struct VersionsView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 34, height: 22)
                 .background(DesignPalette.fill, in: Capsule())
-            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                 Text(Fmt.dateTime(revision.modified))
                     .font(.callout.weight(.medium))
                 Text("\(Fmt.bytes(revision.size)) · \(String(revision.rev.prefix(10)))"
@@ -150,7 +158,7 @@ struct VersionsView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            Spacer(minLength: DesignSpacing.base)
+            Spacer(minLength: DesignSpacing.small)
             if model.busyRev == revision.rev {
                 ProgressView()
                     .controlSize(.small)
@@ -164,6 +172,6 @@ struct VersionsView: View {
             }
         }
         .padding(.horizontal, DesignSpacing.medium)
-        .padding(.vertical, DesignSpacing.base)
+        .padding(.vertical, DesignSpacing.small)
     }
 }

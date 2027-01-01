@@ -3,6 +3,7 @@ import BHPanCore
 
 struct OnboardingView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -13,10 +14,7 @@ struct OnboardingView: View {
                 Group {
                     stepView
                         .id(model.onboardingStep)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .trailing).combined(with: .opacity),
-                            removal: .move(edge: .leading).combined(with: .opacity)
-                        ))
+                        .transition(stepTransition)
                 }
                 .frame(maxWidth: 520, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -24,12 +22,12 @@ struct OnboardingView: View {
                 footer
                     .frame(maxWidth: 520, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, DesignSpacing.wide)
+                    .padding(.top, DesignSpacing.large)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, DesignSpacing.section)
             .padding(.bottom, DesignSpacing.section)
-            .animation(.easeInOut(duration: 0.22), value: model.onboardingStep)
+            .animation(reduceMotion ? nil : DesignMotion.standard, value: model.onboardingStep)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(width: 620, height: 560)
@@ -41,10 +39,19 @@ struct OnboardingView: View {
         }
     }
 
+    private var stepTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .move(edge: .leading).combined(with: .opacity)
+            )
+    }
+
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: DesignSpacing.base) {
+        HStack(spacing: DesignSpacing.small) {
             OnboardingProgress(step: min(max(progressStep, 0), 3))
             Spacer()
             HStack(spacing: DesignSpacing.tight) {
@@ -89,17 +96,17 @@ struct OnboardingView: View {
             AppIconMark(size: 84)
             Text("bhpan")
                 .font(DesignFont.display)
-                .padding(.top, DesignSpacing.wide)
+                .padding(.top, DesignSpacing.large)
             Text(L10n.t("北航云盘，作为 Finder 中的位置。",
                         "BUAA cloud, as a Finder location.",
                         "Le cloud de l’université, comme emplacement Finder."))
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .padding(.top, DesignSpacing.compact)
+                .padding(.top, DesignSpacing.tight)
             HStack(spacing: DesignSpacing.medium) {
                 IconTile(systemName: "icloud.fill", tint: AppTheme.brand, size: DesignSize.dialogTile)
-                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                     Text("北航云盘")
                         .font(.headline)
                     Text(L10n.t("我的文档库 · 共享文档库 · 部门文档库",
@@ -109,12 +116,12 @@ struct OnboardingView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                Spacer(minLength: DesignSpacing.base)
+                Spacer(minLength: DesignSpacing.small)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(DesignSpacing.wide)
+            .padding(DesignSpacing.large)
             .frame(maxWidth: 440)
             .nativeGlassCard(cornerRadius: DesignRadius.card)
             .padding(.top, DesignSpacing.section)
@@ -144,7 +151,7 @@ struct OnboardingView: View {
     // MARK: - Step 1: Login
 
     private var login: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             VStack(alignment: .leading, spacing: DesignSpacing.tight) {
                 Text(L10n.t("登录北航云盘", "Sign in to bhpan", "Se connecter à bhpan"))
                     .font(DesignFont.title)
@@ -155,7 +162,7 @@ struct OnboardingView: View {
             if model.loginBusy {
                 HStack(spacing: DesignSpacing.medium) {
                     ProgressView().controlSize(.small)
-                    VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                         Text(model.showPasswordLogin
                              ? L10n.t("正在登录…", "Signing in…", "Connexion…")
                              : L10n.t("等待浏览器登录完成…", "Waiting for browser sign-in…",
@@ -169,14 +176,14 @@ struct OnboardingView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Spacer(minLength: DesignSpacing.base)
+                    Spacer(minLength: DesignSpacing.small)
                     Button(L10n.t("取消", "Cancel", "Annuler")) {
                         model.cancelLogin()
                     }
                     .nativeButton()
                     .controlSize(.small)
                 }
-                .padding(DesignSpacing.wide)
+                .padding(DesignSpacing.large)
                 .nativeGlassCard(cornerRadius: DesignRadius.card)
             } else {
                 Button {
@@ -209,22 +216,27 @@ struct OnboardingView: View {
                         .disabled(model.loginAccount.trimmingCharacters(in: .whitespaces).isEmpty
                                   || model.loginPassword.isEmpty || model.loginBusy)
                     }
-                    .padding(DesignSpacing.wide)
+                    .padding(DesignSpacing.large)
                     .frame(maxWidth: 340, alignment: .leading)
                     .nativeGlassCard(cornerRadius: DesignRadius.card)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
             if let message = model.loginMessage, !message.isEmpty {
                 StatusLine(text: message, isError: true)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .frame(maxWidth: 500, alignment: .leading)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.loginMessage)
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.loginBusy)
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.showPasswordLogin)
     }
 
     // MARK: - Step 2: Finder
 
     private var finder: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             VStack(alignment: .leading, spacing: DesignSpacing.tight) {
                 Text(L10n.t("在 Finder 中启用", "Enable in Finder", "Activer dans le Finder"))
                     .font(DesignFont.title)
@@ -236,7 +248,7 @@ struct OnboardingView: View {
             if model.domainEnabled {
                 HStack(spacing: DesignSpacing.medium) {
                     IconTile(systemName: "folder.fill", tint: AppTheme.good, size: DesignSize.dialogTile)
-                    VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                         Text("北航云盘")
                             .font(.headline)
                         Text(L10n.t("已显示在位置中", "Available under Locations",
@@ -244,17 +256,18 @@ struct OnboardingView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: DesignSpacing.base)
+                    Spacer(minLength: DesignSpacing.small)
                     Image(systemName: "checkmark.circle.fill")
                         .font(.title2)
                         .foregroundStyle(AppTheme.good)
-                        .transition(.scale.combined(with: .opacity))
+                        .transition(.scale(scale: 0.55).combined(with: .opacity))
                 }
-                .padding(DesignSpacing.wide)
+                .padding(DesignSpacing.large)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .nativeGlassCard(cornerRadius: DesignRadius.card)
+                .transition(.opacity.combined(with: .move(edge: .top)))
                 if model.sidebarCloudStorageVisible == false {
-                    HStack(spacing: DesignSpacing.base) {
+                    HStack(spacing: DesignSpacing.small) {
                         Image(systemName: "sidebar.left")
                             .foregroundStyle(AppTheme.warn)
                         Text(L10n.t("访达侧边栏的「云存储」分组未开启，位置不会出现在侧边栏。",
@@ -263,18 +276,18 @@ struct OnboardingView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: DesignSpacing.base)
+                        Spacer(minLength: DesignSpacing.small)
                         Button(L10n.t("开启", "Turn On", "Activer")) {
                             model.enableFinderSidebarDisplay()
                         }
                         .nativeButton()
                     }
-                    .padding(DesignSpacing.wide)
+                    .padding(DesignSpacing.large)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .nativeGlassCard(cornerRadius: DesignRadius.card)
                 }
             } else {
-                HStack(spacing: DesignSpacing.base) {
+                HStack(spacing: DesignSpacing.small) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(AppTheme.warn)
                     Text(L10n.t("还需要在系统设置中开启一次",
@@ -295,7 +308,7 @@ struct OnboardingView: View {
                                                    "Come back to this window — the status updates by itself, or click “I turned it on — check”.",
                                                    "Revenez dans cette fenêtre — l’état se met à jour, ou cliquez sur « Je l’ai activé, vérifier »."))
                 }
-                .padding(DesignSpacing.wide)
+                .padding(DesignSpacing.large)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .nativeGlassCard(cornerRadius: DesignRadius.card)
                 Text(L10n.t("开关呈灰色时，请在「隐私与安全性 → 扩展」中允许 bhpan。",
@@ -303,7 +316,7 @@ struct OnboardingView: View {
                             "Si l’interrupteur est grisé, autorisez bhpan dans Confidentialité et sécurité → Extensions."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                HStack(spacing: DesignSpacing.base) {
+                HStack(spacing: DesignSpacing.small) {
                     Button(L10n.t("打开系统设置", "Open System Settings", "Ouvrir Réglages Système")) {
                         model.openExtensionsSettings()
                     }
@@ -313,7 +326,7 @@ struct OnboardingView: View {
                     Button {
                         model.verifyFinderEnabled()
                     } label: {
-                        HStack(spacing: DesignSpacing.compact) {
+                        HStack(spacing: DesignSpacing.tight) {
                             if model.finderCheckRunning {
                                 ProgressView().controlSize(.small)
                             }
@@ -326,6 +339,7 @@ struct OnboardingView: View {
                 }
                 if let message = model.finderCheckMessage {
                     StatusLine(text: message, isError: true)
+                        .transition(.opacity)
                 }
             }
             Text(L10n.t("文件保留在云端，按需读取，不会整份复制到本地磁盘。",
@@ -336,12 +350,14 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: 500, alignment: .leading)
+        .animation(reduceMotion ? nil : DesignMotion.settle, value: model.domainEnabled)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.finderCheckMessage)
     }
 
     // MARK: - Step 3: Ready
 
     private var ready: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             VStack(alignment: .leading, spacing: DesignSpacing.tight) {
                 Text(L10n.t("一切就绪", "You’re all set", "Tout est prêt"))
                     .font(DesignFont.title)
@@ -350,17 +366,17 @@ struct OnboardingView: View {
                             "bhpan est prêt à être utilisé dans le Finder."))
                     .foregroundStyle(.secondary)
             }
-            VStack(alignment: .leading, spacing: DesignSpacing.base) {
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
                 readyRow(symbol: model.session != nil ? "checkmark.circle.fill" : "xmark.circle.fill",
                          tint: model.session != nil ? AppTheme.good : DesignPalette.danger,
                          title: L10n.t("已登录", "Signed in", "Connecté"),
                          detail: accountDetail)
                 Divider()
-                HStack(alignment: .top, spacing: DesignSpacing.base) {
+                HStack(alignment: .top, spacing: DesignSpacing.small) {
                     Image(systemName: model.domainEnabled ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                         .foregroundStyle(model.domainEnabled ? AppTheme.good : AppTheme.warn)
                         .frame(width: DesignSize.sidebarGlyph)
-                    VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                         Text(L10n.t("Finder 位置", "Finder location", "Emplacement Finder"))
                             .font(.callout.weight(.medium))
                         Text(model.domainEnabled
@@ -370,7 +386,7 @@ struct OnboardingView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: DesignSpacing.base)
+                    Spacer(minLength: DesignSpacing.small)
                     if !model.domainEnabled {
                         Button(L10n.t("配置", "Set Up", "Configurer")) {
                             model.setOnboardingStep(2)
@@ -380,11 +396,11 @@ struct OnboardingView: View {
                     }
                 }
                 Divider()
-                HStack(spacing: DesignSpacing.base) {
+                HStack(spacing: DesignSpacing.small) {
                     Image(systemName: testSymbol)
                         .foregroundStyle(testTint)
                         .frame(width: DesignSize.sidebarGlyph)
-                    VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                         Text(L10n.t("试发一个 1 MB 文件", "Try a 1 MB upload", "Essayer un envoi de 1 Mo"))
                             .font(.callout.weight(.medium))
                         if let result = model.uploadTestResult {
@@ -392,6 +408,7 @@ struct OnboardingView: View {
                                 .font(.caption)
                                 .foregroundStyle(result.ok ? .secondary : DesignPalette.danger)
                                 .lineLimit(2)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                         if let running = model.runningDiagnostic {
                             Text(running)
@@ -399,7 +416,7 @@ struct OnboardingView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Spacer(minLength: DesignSpacing.base)
+                    Spacer(minLength: DesignSpacing.small)
                     if model.runningDiagnostic != nil {
                         ProgressView().controlSize(.small)
                     } else {
@@ -414,11 +431,13 @@ struct OnboardingView: View {
                     }
                 }
             }
-            .padding(DesignSpacing.wide)
+            .padding(DesignSpacing.large)
             .frame(maxWidth: .infinity, alignment: .leading)
             .nativeGlassCard(cornerRadius: DesignRadius.card)
         }
         .frame(maxWidth: 500, alignment: .leading)
+        .animation(reduceMotion ? nil : DesignMotion.settle, value: model.uploadTestResult)
+        .animation(reduceMotion ? nil : DesignMotion.settle, value: model.domainEnabled)
     }
 
     private var accountDetail: String {
@@ -446,11 +465,11 @@ struct OnboardingView: View {
     }
 
     private func readyRow(symbol: String, tint: Color, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: DesignSpacing.base) {
+        HStack(alignment: .top, spacing: DesignSpacing.small) {
             Image(systemName: symbol)
                 .foregroundStyle(tint)
                 .frame(width: DesignSize.sidebarGlyph)
-            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                 Text(title)
                     .font(.callout.weight(.medium))
                 Text(detail)
@@ -470,7 +489,7 @@ struct OnboardingView: View {
         case 0:
             EmptyView()
         case 1:
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Button(L10n.t("上一步", "Back", "Précédent")) {
                     model.setOnboardingStep(0)
                 }
@@ -479,7 +498,7 @@ struct OnboardingView: View {
                 Spacer()
             }
         case 2:
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 if model.session == nil {
                     Button(L10n.t("上一步", "Back", "Précédent")) {
                         model.setOnboardingStep(1)
@@ -502,7 +521,7 @@ struct OnboardingView: View {
                 }
             }
         default:
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 if !model.domainEnabled {
                     Button(L10n.t("配置 Finder", "Set Up Finder", "Configurer le Finder")) {
                         model.setOnboardingStep(2)
@@ -527,6 +546,7 @@ struct OnboardingView: View {
 
 private struct OnboardingProgress: View {
     let step: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let titles: [(zh: String, en: String, fr: String)] = [
         ("欢迎", "Welcome", "Bienvenue"),
@@ -536,7 +556,7 @@ private struct OnboardingProgress: View {
     ]
 
     var body: some View {
-        HStack(spacing: DesignSpacing.compact) {
+        HStack(spacing: DesignSpacing.tight) {
             ForEach(0..<4, id: \.self) { index in
                 HStack(spacing: DesignSpacing.tight) {
                     Circle()
@@ -555,6 +575,7 @@ private struct OnboardingProgress: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(L10n.t("第 \(step + 1) 步，共 4 步", "Step \(step + 1) of 4", "Étape \(step + 1) sur 4")))
+        .animation(reduceMotion ? nil : DesignMotion.quick, value: step)
     }
 }
 

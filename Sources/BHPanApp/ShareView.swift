@@ -157,6 +157,7 @@ final class ShareModel: ObservableObject {
 
 struct ShareView: View {
     @ObservedObject var model: ShareModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isForm: Bool {
         !model.loading && model.createdLink == nil && !(model.messageIsError && model.name.isEmpty)
@@ -170,19 +171,26 @@ struct ShareView: View {
                     loadingView
                 } else if let link = model.createdLink {
                     resultView(link)
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 } else if model.messageIsError && model.name.isEmpty {
                     errorOnlyView
+                        .transition(.opacity)
                 } else {
                     formView
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
             .frame(width: 420, alignment: .leading)
             .padding(.top, isForm ? DesignSpacing.chromeTop : 0)
-            .padding(.bottom, isForm ? DesignSpacing.windowBottom : 0)
+            .padding(.bottom, isForm ? DesignSpacing.xl : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isForm ? .top : .center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(AppTheme.brand)
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.createdLink)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.loading)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.message)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.copied)
     }
 
     private var loadingView: some View {
@@ -190,7 +198,7 @@ struct ShareView: View {
     }
 
     private var errorOnlyView: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             HStack(alignment: .top, spacing: DesignSpacing.medium) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.title3)
@@ -207,16 +215,16 @@ struct ShareView: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var formView: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             HStack(spacing: DesignSpacing.medium) {
                 IconTile(systemName: model.isDir ? "folder.fill" : "doc.fill", tint: AppTheme.brand, size: DesignSize.dialogTile)
-                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                     Text(model.name)
                         .font(.headline)
                         .lineLimit(1)
@@ -235,7 +243,7 @@ struct ShareView: View {
                         .onSubmit { Task { await model.create() } }
                 }
                 labeledRow(L10n.t("到期", "Expires")) {
-                    VStack(alignment: .leading, spacing: DesignSpacing.base) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.small) {
                         Picker("", selection: $model.expiryChoice) {
                             ForEach(ShareModel.ExpiryChoice.allCases) { choice in
                                 Text(choice.label).tag(choice)
@@ -251,7 +259,7 @@ struct ShareView: View {
                     }
                 }
                 labeledRow(L10n.t("提取码", "Code")) {
-                    HStack(spacing: DesignSpacing.base) {
+                    HStack(spacing: DesignSpacing.small) {
                         TextField(L10n.t("提取码（可选）", "Code (optional)"), text: $model.password)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit { Task { await model.create() } }
@@ -275,7 +283,7 @@ struct ShareView: View {
                     }
                 }
                 labeledRow(L10n.t("访问次数", "Visits")) {
-                    HStack(spacing: DesignSpacing.base) {
+                    HStack(spacing: DesignSpacing.small) {
                         Toggle(L10n.t("限制访问次数", "Limit visits"), isOn: $model.limitVisits)
                             .toggleStyle(.checkbox)
                         if model.limitVisits {
@@ -289,7 +297,7 @@ struct ShareView: View {
                     }
                 }
             }
-            .padding(DesignSpacing.wide)
+            .padding(DesignSpacing.large)
             .frame(maxWidth: .infinity, alignment: .leading)
             .nativeGlassCard(cornerRadius: DesignRadius.card)
 
@@ -297,7 +305,7 @@ struct ShareView: View {
                 StatusLine(text: message, isError: model.messageIsError)
             }
 
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Spacer()
                 Button(L10n.t("取消", "Cancel")) {
                     model.onClose?()
@@ -323,7 +331,7 @@ struct ShareView: View {
     }
 
     private func resultView(_ link: OwnedShareLink) -> some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             HStack(spacing: DesignSpacing.medium) {
                 IconTile(systemName: "checkmark", tint: AppTheme.good, size: DesignSize.headerTile)
                 Text(L10n.t("已创建分享链接", "Share link created"))
@@ -338,7 +346,7 @@ struct ShareView: View {
                     .font(.callout)
                     .textSelection(.enabled)
                     .lineLimit(2)
-                HStack(spacing: DesignSpacing.compact) {
+                HStack(spacing: DesignSpacing.tight) {
                     if let expires = link.expiresDate {
                         ResultPill(systemName: "calendar", text: L10n.t("到期 ", "Expires ") + Fmt.date(expires))
                     } else {
@@ -354,11 +362,11 @@ struct ShareView: View {
                     }
                 }
             }
-            .padding(DesignSpacing.wide)
+            .padding(DesignSpacing.large)
             .frame(maxWidth: .infinity, alignment: .leading)
             .nativeGlassCard(cornerRadius: DesignRadius.card)
 
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Button(model.copied ? L10n.t("已复制", "Copied") : L10n.t("复制链接", "Copy Link")) {
                     model.copyLink()
                 }
@@ -391,7 +399,7 @@ private struct ResultPill: View {
                 .lineLimit(1)
         }
         .foregroundStyle(.secondary)
-        .padding(.horizontal, DesignSpacing.base)
+        .padding(.horizontal, DesignSpacing.small)
         .padding(.vertical, DesignSpacing.tight)
         .background(DesignPalette.fill, in: Capsule())
     }

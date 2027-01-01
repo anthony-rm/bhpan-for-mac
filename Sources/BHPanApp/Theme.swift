@@ -2,12 +2,15 @@ import AppKit
 import BHPanCore
 import SwiftUI
 
+/// Chrome colours follow the Lightfast suite: the user's system accent drives
+/// buttons, washes and selection (Keepers, Shrinkers, Glimmers), while the
+/// blue brand pair stays reserved for the fallback app-icon tile.
 enum AppTheme {
-    static let brandDeep = Color(red: 0.05, green: 0.32, blue: 0.74)
-    static let brand = Color(red: 0.15, green: 0.46, blue: 0.93)
-    static let brandBright = Color(red: 0.24, green: 0.62, blue: 0.98)
-    static let good = Color(red: 0.13, green: 0.62, blue: 0.34)
-    static let warn = Color(red: 0.90, green: 0.52, blue: 0.12)
+    static let brand = Color.accentColor
+    static let good = Color.green
+    static let warn = Color.orange
+    static let iconDeep = Color(red: 0.05, green: 0.32, blue: 0.74)
+    static let iconBright = Color(red: 0.24, green: 0.62, blue: 0.98)
 }
 
 struct AppBackdrop: View {
@@ -15,24 +18,19 @@ struct AppBackdrop: View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
             LinearGradient(
-                colors: [AppTheme.brand.opacity(0.10), Color.clear, AppTheme.brandBright.opacity(0.05)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                colors: [Color.accentColor.opacity(0.09), Color.clear],
+                startPoint: .top,
+                endPoint: .center
             )
             RadialGradient(
-                colors: [AppTheme.brandBright.opacity(0.20), AppTheme.brandBright.opacity(0.04), .clear],
-                center: UnitPoint(x: 0.14, y: 0.06),
+                colors: [Color.accentColor.opacity(0.10), .clear],
+                center: UnitPoint(x: 0.5, y: 0.0),
                 startRadius: 10,
-                endRadius: 520
-            )
-            RadialGradient(
-                colors: [AppTheme.brand.opacity(0.12), .clear],
-                center: UnitPoint(x: 0.92, y: 0.92),
-                startRadius: 20,
-                endRadius: 500
+                endRadius: 620
             )
         }
         .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
@@ -48,7 +46,7 @@ struct AppIconMark: View {
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                        .fill(LinearGradient(colors: [AppTheme.brandDeep, AppTheme.brandBright],
+                        .fill(LinearGradient(colors: [AppTheme.iconDeep, AppTheme.iconBright],
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
                     Text("北航")
                         .font(.system(size: size * 0.28, weight: .semibold))
@@ -58,7 +56,7 @@ struct AppIconMark: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
-        .shadow(color: AppTheme.brand.opacity(size > 60 ? 0.30 : 0.22), radius: max(4, size * 0.12), y: max(2, size * 0.06))
+        .shadow(color: AppTheme.iconDeep.opacity(size > 60 ? 0.30 : 0.22), radius: max(4, size * 0.12), y: max(2, size * 0.06))
         .accessibilityHidden(true)
     }
 }
@@ -66,7 +64,7 @@ struct AppIconMark: View {
 struct IconTile: View {
     let systemName: String
     var tint: Color = AppTheme.brand
-    var size: CGFloat = 36
+    var size: CGFloat = DesignSize.headerTile
 
     var body: some View {
         ZStack {
@@ -96,7 +94,7 @@ struct PageHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: DesignSpacing.medium) {
-            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                 Text(title)
                     .font(DesignFont.pageTitle)
                 if let subtitle, !subtitle.isEmpty {
@@ -107,7 +105,7 @@ struct PageHeader<Trailing: View>: View {
                         .truncationMode(.middle)
                 }
             }
-            Spacer(minLength: DesignSpacing.base)
+            Spacer(minLength: DesignSpacing.small)
             trailing()
         }
     }
@@ -127,8 +125,8 @@ struct CountBadge: View {
             .font(.caption.weight(.medium))
             .monospacedDigit()
             .foregroundStyle(.secondary)
-            .padding(.horizontal, DesignSpacing.base)
-            .padding(.vertical, DesignSpacing.tight)
+            .padding(.horizontal, DesignSpacing.small)
+            .padding(.vertical, DesignSpacing.hair)
             .nativeGlassPill()
     }
 }
@@ -138,7 +136,7 @@ struct StatusPill: View {
     var color: Color = AppTheme.good
 
     var body: some View {
-        HStack(spacing: DesignSpacing.compact) {
+        HStack(spacing: DesignSpacing.tight) {
             Circle()
                 .fill(color)
                 .frame(width: DesignSize.statusDot, height: DesignSize.statusDot)
@@ -146,8 +144,8 @@ struct StatusPill: View {
                 .font(.caption.weight(.medium))
         }
         .foregroundStyle(color)
-        .padding(.horizontal, DesignSpacing.base)
-        .padding(.vertical, DesignSpacing.tight)
+        .padding(.horizontal, DesignSpacing.small)
+        .padding(.vertical, DesignSpacing.hair)
         .background(DesignPalette.tint(color), in: Capsule())
     }
 }
@@ -156,7 +154,7 @@ struct LoadingState: View {
     let title: String
 
     var body: some View {
-        HStack(spacing: DesignSpacing.base) {
+        HStack(spacing: DesignSpacing.small) {
             ProgressView()
                 .controlSize(.small)
             Text(title)
@@ -172,7 +170,7 @@ struct EmptyState: View {
     let title: String
 
     var body: some View {
-        VStack(spacing: DesignSpacing.base) {
+        VStack(spacing: DesignSpacing.small) {
             Image(systemName: systemName)
                 .font(.system(size: DesignSize.emptyGlyph, weight: .regular))
                 .foregroundStyle(.tertiary)
@@ -184,7 +182,7 @@ struct EmptyState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, DesignSpacing.section)
-        .padding(.horizontal, DesignSpacing.wide)
+        .padding(.horizontal, DesignSpacing.large)
     }
 }
 
@@ -193,7 +191,7 @@ struct StatTile: View {
     let value: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.tight) {
+        VStack(alignment: .leading, spacing: DesignSpacing.hair) {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -205,10 +203,10 @@ struct StatTile: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, DesignSpacing.medium)
-        .padding(.vertical, DesignSpacing.base)
+        .padding(.vertical, DesignSpacing.small)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignPalette.fill, in: RoundedRectangle(cornerRadius: DesignRadius.inset, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DesignRadius.inset, style: .continuous)
+        .background(DesignPalette.fill, in: RoundedRectangle(cornerRadius: DesignRadius.medium, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: DesignRadius.medium, style: .continuous)
             .stroke(DesignPalette.hairline, lineWidth: 1))
     }
 }
@@ -221,7 +219,7 @@ struct InfoRow: View {
         HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.medium) {
             Text(title)
                 .foregroundStyle(.secondary)
-            Spacer(minLength: DesignSpacing.base)
+            Spacer(minLength: DesignSpacing.small)
             Text(value)
                 .monospacedDigit()
                 .multilineTextAlignment(.trailing)
@@ -232,6 +230,7 @@ struct InfoRow: View {
 
 struct QuotaBar: View {
     let fraction: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
@@ -240,13 +239,12 @@ struct QuotaBar: View {
                 Capsule()
                     .fill(DesignPalette.hairline)
                 Capsule()
-                    .fill(LinearGradient(colors: [AppTheme.brandDeep, AppTheme.brandBright],
-                                         startPoint: .leading, endPoint: .trailing))
+                    .fill(AppTheme.brand.opacity(0.85))
                     .frame(width: max(8, proxy.size.width * clamped))
             }
         }
         .frame(height: 8)
-        .animation(.easeOut(duration: 0.3), value: fraction)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: fraction)
         .accessibilityLabel(L10n.t("云盘空间使用", "Drive usage"))
         .accessibilityValue(Fmt.percent(fraction))
     }
@@ -257,7 +255,7 @@ struct StatusLine: View {
     var isError: Bool = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.compact) {
+        HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.tight) {
             Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(isError ? DesignPalette.danger : AppTheme.good)
             Text(text)

@@ -17,6 +17,7 @@ struct MenuContentView: View {
     let handlers: MenuHandlers
     @ObservedObject var metrics: MenuMetrics = MenuMetrics()
     var onHeightChange: ((CGFloat) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let maxScrollHeight: CGFloat = 520
 
     var body: some View {
@@ -35,7 +36,7 @@ struct MenuContentView: View {
                     Divider()
                     actionsSection
                 }
-                .padding(DesignSpacing.wide)
+                .padding(DesignSpacing.large)
                 .background(GeometryReader { proxy in
                     Color.clear.preference(key: MenuScrollHeightKey.self, value: proxy.size.height)
                 })
@@ -46,19 +47,24 @@ struct MenuContentView: View {
             Button {
                 handlers.quit()
             } label: {
-                HStack(spacing: DesignSpacing.base) {
+                HStack(spacing: DesignSpacing.small) {
                     Image(systemName: "power")
                         .frame(width: DesignSize.sidebarGlyph)
                     Text(L10n.t("退出 bhpan", "Quit bhpan", "Quitter bhpan"))
                     Spacer()
                 }
-                .padding(.horizontal, DesignSpacing.wide)
-                .padding(.vertical, DesignSpacing.base)
+                .padding(.horizontal, DesignSpacing.large)
+                .padding(.vertical, DesignSpacing.small)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
         .frame(width: 320)
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.activity.active.map(\.id))
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.uploadQueue.map(\.state))
+        .animation(reduceMotion ? nil : DesignMotion.settle, value: model.activity.recent.first?.id)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.favorites.count)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.pins.count)
         .background(GeometryReader { proxy in
             Color.clear.preference(key: MenuTotalHeightKey.self, value: proxy.size.height)
         })
@@ -70,7 +76,7 @@ struct MenuContentView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: DesignSpacing.medium) {
             AppIconMark(size: 32)
-            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                 Text(accountName)
                     .font(.headline)
                     .lineLimit(1)
@@ -112,11 +118,12 @@ struct MenuContentView: View {
     }
 
     private func quotaSection(_ quota: QuotaInfo) -> some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.compact) {
+        VStack(alignment: .leading, spacing: DesignSpacing.tight) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Fmt.bytes(quota.used))
                     .font(.callout.weight(.semibold))
                     .monospacedDigit()
+                    .nativeNumericTextTransition()
                 Text("/ \(Fmt.bytes(quota.allocated))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -126,23 +133,25 @@ struct MenuContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .nativeNumericTextTransition()
             }
             QuotaBar(fraction: quota.fraction)
         }
+        .animation(reduceMotion ? nil : DesignMotion.tint, value: quota.used)
     }
 
     @ViewBuilder private var activeSection: some View {
         let active = model.activity.active
         if !active.isEmpty {
-            VStack(alignment: .leading, spacing: DesignSpacing.base) {
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
                 Text(L10n.t("正在传输", "Transferring"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(active.prefix(4)) { record in
-                    HStack(spacing: DesignSpacing.base) {
+                    HStack(spacing: DesignSpacing.small) {
                         Image(systemName: record.kind == .download ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
                             .foregroundStyle(record.kind == .download ? AppTheme.brand : AppTheme.good)
-                        VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                        VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                             Text(record.name)
                                 .font(.callout)
                                 .lineLimit(1)
@@ -150,6 +159,7 @@ struct MenuContentView: View {
                             if let done = record.bytesDone, record.size > 0 {
                                 ProgressView(value: min(Double(done), Double(record.size)), total: Double(record.size))
                                     .progressViewStyle(.linear)
+                                    .animation(reduceMotion ? nil : DesignMotion.tint, value: done)
                             } else if record.size > 0 {
                                 Text(Fmt.bytes(record.size))
                                     .font(.caption)
@@ -162,6 +172,7 @@ struct MenuContentView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
+                                .nativeNumericTextTransition()
                         }
                         Button {
                             model.cancelTransfer(record)
@@ -187,8 +198,8 @@ struct MenuContentView: View {
     @ViewBuilder private var queueSection: some View {
         let pending = model.uploadQueue.filter { $0.state != .uploading && $0.state != .done }
         if !pending.isEmpty || model.uploadQueuePaused {
-            VStack(alignment: .leading, spacing: DesignSpacing.base) {
-                HStack(spacing: DesignSpacing.compact) {
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                HStack(spacing: DesignSpacing.tight) {
                     Text(L10n.t("发送队列", "Upload queue"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -227,10 +238,10 @@ struct MenuContentView: View {
                     .help(L10n.t("清空发送队列", "Clear upload queue"))
                 }
                 ForEach(pending.prefix(4)) { item in
-                    HStack(spacing: DesignSpacing.base) {
+                    HStack(spacing: DesignSpacing.small) {
                         Image(systemName: queueIcon(item.state))
                             .foregroundStyle(queueColor(item.state))
-                        VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                        VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                             Text(item.name)
                                 .font(.callout)
                                 .lineLimit(1)
@@ -277,14 +288,14 @@ struct MenuContentView: View {
         if let recent = model.activity.recent.first {
             let ok = recent.ok == true
             let cancelled = recent.cancelled == true
-            VStack(alignment: .leading, spacing: DesignSpacing.base) {
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
                 Text(L10n.t("上次传输", "Last transfer"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                HStack(spacing: DesignSpacing.base) {
+                HStack(spacing: DesignSpacing.small) {
                     Image(systemName: cancelled ? "slash.circle" : (ok ? "checkmark.circle.fill" : "xmark.circle.fill"))
                         .foregroundStyle(cancelled ? AppTheme.warn : (ok ? AppTheme.good : DesignPalette.danger))
-                    VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                    VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                         Text(recent.name)
                             .font(.callout)
                             .lineLimit(1)
@@ -337,7 +348,7 @@ struct MenuContentView: View {
     }
 
     private var favoritesSection: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.compact) {
+        VStack(alignment: .leading, spacing: DesignSpacing.tight) {
             Text(L10n.t("收藏", "Favorites"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -353,7 +364,7 @@ struct MenuContentView: View {
     }
 
     private var pinsSection: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.compact) {
+        VStack(alignment: .leading, spacing: DesignSpacing.tight) {
             Text(L10n.t("离线", "Offline"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -409,15 +420,17 @@ struct MenuContentView: View {
     }
 
     private func menuRow(_ title: String, symbol: String) -> some View {
-        HStack(spacing: DesignSpacing.base) {
+        HStack(spacing: DesignSpacing.small) {
             Image(systemName: symbol)
                 .frame(width: DesignSize.sidebarGlyph)
                 .foregroundStyle(.secondary)
             Text(title)
             Spacer()
         }
+        .padding(.horizontal, DesignSpacing.small)
         .padding(.vertical, DesignSpacing.tight)
         .contentShape(Rectangle())
+        .nativeHoverHighlight(cornerRadius: DesignRadius.small)
     }
 
     private func transferStateText(_ record: TransferRecord) -> String {

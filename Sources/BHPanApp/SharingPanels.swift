@@ -3,12 +3,18 @@ import BHPanCore
 
 struct SharingSettingsContent: View {
     @ObservedObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             ownLinksSection
             subscriptionsSection
         }
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.ownedLinks)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.editingOwnLinkID)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.ownLinkMessage)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.copiedOwnLinkID)
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.shareLinks)
     }
 
     // MARK: - Own share links
@@ -39,7 +45,7 @@ struct SharingSettingsContent: View {
 
     private var ownLinkForm: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 TextField(L10n.t("远端路径，例如 我的文档库/课程/资料", "Remote path, e.g. 我的文档库/Course"),
                           text: $model.ownLinkPath)
                     .textFieldStyle(.roundedBorder)
@@ -48,7 +54,7 @@ struct SharingSettingsContent: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 150)
             }
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 TextField(L10n.t("到期 YYYY-MM-DD（可选）", "Expires YYYY-MM-DD (optional)"),
                           text: $model.ownLinkExpires)
                     .textFieldStyle(.roundedBorder)
@@ -59,7 +65,7 @@ struct SharingSettingsContent: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 140)
                     .onSubmit { Task { await model.createOwnLink() } }
-                Spacer(minLength: DesignSpacing.base)
+                Spacer(minLength: DesignSpacing.small)
                 Button(L10n.t("创建", "Create")) {
                     Task { await model.createOwnLink() }
                 }
@@ -67,14 +73,14 @@ struct SharingSettingsContent: View {
                 .disabled(model.ownLinkPath.trimmingCharacters(in: .whitespaces).isEmpty || model.ownLinkBusy)
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private var ownLinksTable: some View {
         VStack(spacing: 0) {
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Text(L10n.t("名称", "Name")).frame(maxWidth: .infinity, alignment: .leading)
                 Text(L10n.t("标题", "Title")).frame(maxWidth: .infinity, alignment: .leading)
                 Text(L10n.t("权限", "Permissions")).frame(width: 110, alignment: .leading)
@@ -85,7 +91,7 @@ struct SharingSettingsContent: View {
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, DesignSpacing.medium)
-            .padding(.vertical, DesignSpacing.base)
+            .padding(.vertical, DesignSpacing.small)
             Divider()
             ForEach(Array(model.ownedLinks.enumerated()), id: \.element.id) { index, link in
                 if model.editingOwnLinkID == link.id {
@@ -102,11 +108,11 @@ struct SharingSettingsContent: View {
     }
 
     private func linkRow(_ link: OwnedShareLink) -> some View {
-        HStack(spacing: DesignSpacing.base) {
-            HStack(spacing: DesignSpacing.base) {
+        HStack(spacing: DesignSpacing.small) {
+            HStack(spacing: DesignSpacing.small) {
                 Image(systemName: link.isDir ? "folder.fill" : "doc.fill")
                     .foregroundStyle(AppTheme.brand)
-                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                     Text(ownLinkTargetName(link))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -122,7 +128,7 @@ struct SharingSettingsContent: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(link.path ?? link.url)
 
-            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                 Text(ownLinkTitle(link))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -160,11 +166,11 @@ struct SharingSettingsContent: View {
                 .frame(width: 84, alignment: .trailing)
         }
         .padding(.horizontal, DesignSpacing.medium)
-        .padding(.vertical, DesignSpacing.base)
+        .padding(.vertical, DesignSpacing.small)
     }
 
     private func rowActions(_ link: OwnedShareLink) -> some View {
-        HStack(spacing: DesignSpacing.hairline) {
+        HStack(spacing: DesignSpacing.hair) {
             RowActionButton(systemName: model.copiedOwnLinkID == link.id ? "checkmark" : "doc.on.doc",
                             help: L10n.t("复制链接", "Copy Link"),
                             tint: model.copiedOwnLinkID == link.id ? AppTheme.good : Color.secondary) {
@@ -190,7 +196,7 @@ struct SharingSettingsContent: View {
 
     private func editRow(_ link: OwnedShareLink) -> some View {
         VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-            HStack(spacing: DesignSpacing.compact) {
+            HStack(spacing: DesignSpacing.tight) {
                 Image(systemName: link.isDir ? "folder.fill" : "doc.fill")
                     .foregroundStyle(AppTheme.brand)
                 Text(ownLinkTargetName(link))
@@ -198,7 +204,7 @@ struct SharingSettingsContent: View {
                     .truncationMode(.middle)
                 Spacer()
             }
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 TextField(L10n.t("标题", "Title"), text: $model.editOwnLinkTitle)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { Task { await model.saveOwnLinkEdit() } }
@@ -227,7 +233,7 @@ struct SharingSettingsContent: View {
                 }
                 Spacer()
             }
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Spacer()
                 Button(L10n.t("取消", "Cancel")) {
                     model.cancelOwnLinkEdit()
@@ -240,9 +246,9 @@ struct SharingSettingsContent: View {
             }
         }
         .padding(DesignSpacing.medium)
-        .background(DesignPalette.fill, in: RoundedRectangle(cornerRadius: DesignRadius.inset, style: .continuous))
-        .padding(.horizontal, DesignSpacing.base)
-        .padding(.vertical, DesignSpacing.compact)
+        .background(DesignPalette.fill, in: RoundedRectangle(cornerRadius: DesignRadius.medium, style: .continuous))
+        .padding(.horizontal, DesignSpacing.small)
+        .padding(.vertical, DesignSpacing.tight)
     }
 
     // MARK: - Shared-link subscriptions
@@ -258,7 +264,7 @@ struct SharingSettingsContent: View {
                 }
                 Spacer()
             }
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 TextField(L10n.t("粘贴分享链接", "Paste a share link"), text: $model.linkInput)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { Task { await model.addShareLink() } }
@@ -272,7 +278,7 @@ struct SharingSettingsContent: View {
                 .nativeProminentButton(tint: AppTheme.brand)
                 .disabled(model.linkInput.trimmingCharacters(in: .whitespaces).isEmpty || model.linkBusy)
             }
-            .padding(DesignSpacing.wide)
+            .padding(DesignSpacing.large)
             .frame(maxWidth: .infinity, alignment: .leading)
             .nativeGlassCard(cornerRadius: DesignRadius.card)
             if let message = model.linkMessage {
@@ -284,7 +290,7 @@ struct SharingSettingsContent: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(model.shareLinks.enumerated()), id: \.element.id) { index, link in
-                        HStack(spacing: DesignSpacing.base) {
+                        HStack(spacing: DesignSpacing.small) {
                             Image(systemName: "link")
                                 .foregroundStyle(AppTheme.brand)
                                 .frame(width: DesignSize.rowIcon)
@@ -299,7 +305,7 @@ struct SharingSettingsContent: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             }
-                            Spacer(minLength: DesignSpacing.base)
+                            Spacer(minLength: DesignSpacing.small)
                             if model.importBusyLinkID == link.id {
                                 ProgressView()
                                     .controlSize(.small)
@@ -318,9 +324,9 @@ struct SharingSettingsContent: View {
                             .controlSize(.small)
                         }
                         .padding(.horizontal, DesignSpacing.medium)
-                        .padding(.vertical, DesignSpacing.base)
+                        .padding(.vertical, DesignSpacing.small)
                         if index < model.shareLinks.count - 1 {
-                            Divider().padding(.leading, DesignSpacing.medium + DesignSize.rowIcon + DesignSpacing.base)
+                            Divider().padding(.leading, DesignSpacing.medium + DesignSize.rowIcon + DesignSpacing.small)
                         }
                     }
                 }

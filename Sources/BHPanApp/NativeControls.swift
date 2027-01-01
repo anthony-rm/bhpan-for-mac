@@ -168,32 +168,58 @@ private struct NativeIconButtonModifier: ViewModifier {
 
 extension View {
     /// Rounded content panel: Liquid Glass on macOS 26+, regular material before.
-    func nativeGlassCard(cornerRadius: CGFloat = 16, interactive: Bool = false) -> some View {
-        modifier(NativeGlassCardModifier(cornerRadius: cornerRadius, interactive: interactive))
+    /// `tint` is an optional accent wash, already opacity-capped by the caller.
+    func nativeGlassCard(cornerRadius: CGFloat = DesignRadius.card, interactive: Bool = false,
+                         tint: Color? = nil) -> some View {
+        modifier(NativeGlassCardModifier(cornerRadius: cornerRadius, interactive: interactive, tint: tint))
     }
 
     /// Lightweight card for scrolling lists. Glass (and even material) makes
     /// every card recompute a backdrop as it moves; a solid control-background
     /// fill with a hairline and soft shadow reads the same at list density and
     /// keeps scrolling at display rate.
-    func nativeScrollCard(cornerRadius: CGFloat = 14) -> some View {
+    func nativeScrollCard(cornerRadius: CGFloat = DesignRadius.medium) -> some View {
         modifier(NativeScrollCardModifier(cornerRadius: cornerRadius))
     }
 
     /// Floating bottom action bar: Liquid Glass capsule-panel on macOS 26+,
     /// material + hairline border + soft shadow before.
-    func nativeGlassBar(cornerRadius: CGFloat = 22) -> some View {
-        modifier(NativeGlassBarModifier(cornerRadius: cornerRadius))
+    func nativeGlassBar(cornerRadius: CGFloat = DesignRadius.bar, tint: Color? = nil) -> some View {
+        modifier(NativeGlassBarModifier(cornerRadius: cornerRadius, tint: tint))
     }
 
     /// Capsule chip/overlay surface: Liquid Glass on macOS 26+, material before.
-    func nativeGlassPill(interactive: Bool = false) -> some View {
-        modifier(NativeGlassPillModifier(interactive: interactive))
+    func nativeGlassPill(interactive: Bool = false, tint: Color? = nil) -> some View {
+        modifier(NativeGlassPillModifier(interactive: interactive, tint: tint))
+    }
+
+    /// Pointer row highlight matching the Lightfast chrome (rows, menu items).
+    func nativeHoverHighlight(cornerRadius: CGFloat = DesignRadius.small) -> some View {
+        modifier(NativeHoverHighlightModifier(cornerRadius: cornerRadius))
+    }
+}
+
+final class HoverHighlightState: ObservableObject {
+    @Published var hovering = false
+}
+
+private struct NativeHoverHighlightModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    @ObservedObject private var state = HoverHighlightState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .background(state.hovering ? DesignPalette.selectedFill : Color.clear,
+                        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onHover { state.hovering = $0 }
+            .animation(reduceMotion ? nil : DesignMotion.quick, value: state.hovering)
     }
 }
 
 private struct NativeGlassBarModifier: ViewModifier {
     let cornerRadius: CGFloat
+    let tint: Color?
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -201,19 +227,13 @@ private struct NativeGlassBarModifier: ViewModifier {
         #if canImport(SwiftUI, _version: 7.0)
         if #available(macOS 26.0, *) {
             content
-                .glassEffect(.regular, in: shape)
+                .glassEffect(tint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
                 .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
         } else {
-            content
-                .background(.regularMaterial, in: shape)
-                .overlay(shape.stroke(Color.primary.opacity(0.1), lineWidth: 1))
-                .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+            legacyGlassChrome(content, shape: shape, tint: tint, shadowOpacity: 0.16)
         }
         #else
-        content
-            .background(.regularMaterial, in: shape)
-            .overlay(shape.stroke(Color.primary.opacity(0.1), lineWidth: 1))
-            .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+        legacyGlassChrome(content, shape: shape, tint: tint, shadowOpacity: 0.16)
         #endif
     }
 }
@@ -221,28 +241,48 @@ private struct NativeGlassBarModifier: ViewModifier {
 private struct NativeGlassCardModifier: ViewModifier {
     let cornerRadius: CGFloat
     let interactive: Bool
+    let tint: Color?
 
     @ViewBuilder
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         #if canImport(SwiftUI, _version: 7.0)
         if #available(macOS 26.0, *) {
+            let glass: Glass = tint.map { (interactive ? Glass.regular.interactive() : .regular).tint($0) }
+                ?? (interactive ? .regular.interactive() : .regular)
             content
-                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                .glassEffect(glass, in: shape)
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
         } else {
-            content
-                .background(.regularMaterial, in: shape)
-                .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 1))
-                .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+            legacyGlassCard(content, shape: shape, tint: tint)
         }
         #else
-        content
-            .background(.regularMaterial, in: shape)
-            .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 1))
-            .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+        legacyGlassCard(content, shape: shape, tint: tint)
         #endif
     }
+}
+
+/// Material-backed stand-in for Liquid Glass on pre-26 systems: the accent
+/// wash sits behind the material so it reads as a light tint, not a fill over
+/// the controls.
+@ViewBuilder
+private func legacyGlassChrome<Content: View>(_ content: Content, shape: RoundedRectangle,
+                                              tint: Color?, shadowOpacity: Double) -> some View {
+    content
+        .background(tint ?? Color.clear, in: shape)
+        .background(.regularMaterial, in: shape)
+        .overlay(shape.stroke(Color.primary.opacity(0.1), lineWidth: 1))
+        .shadow(color: .black.opacity(shadowOpacity), radius: 14, y: 5)
+}
+
+@ViewBuilder
+private func legacyGlassCard<Content: View>(_ content: Content, shape: RoundedRectangle,
+                                            tint: Color?) -> some View {
+    content
+        .background(tint ?? Color.clear, in: shape)
+        .background(.regularMaterial, in: shape)
+        .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
 }
 
 private struct NativeScrollCardModifier: ViewModifier {
@@ -259,17 +299,27 @@ private struct NativeScrollCardModifier: ViewModifier {
 
 private struct NativeGlassPillModifier: ViewModifier {
     let interactive: Bool
+    let tint: Color?
 
     @ViewBuilder
     func body(content: Content) -> some View {
         #if canImport(SwiftUI, _version: 7.0)
         if #available(macOS 26.0, *) {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
+            let glass: Glass = tint.map { (interactive ? Glass.regular.interactive() : .regular).tint($0) }
+                ?? (interactive ? .regular.interactive() : .regular)
+            content.glassEffect(glass, in: Capsule())
         } else {
-            content.background(.regularMaterial, in: Capsule())
+            legacyGlassPill(content, tint: tint)
         }
         #else
-        content.background(.regularMaterial, in: Capsule())
+        legacyGlassPill(content, tint: tint)
         #endif
     }
+}
+
+@ViewBuilder
+private func legacyGlassPill<Content: View>(_ content: Content, tint: Color?) -> some View {
+    content
+        .background(tint ?? Color.clear, in: Capsule())
+        .background(.regularMaterial, in: Capsule())
 }

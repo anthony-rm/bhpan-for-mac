@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard let button = statusItem.button else { return }
         if popover.contentViewController == nil {
             popover.behavior = .transient
-            popover.animates = true
+            popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             popover.delegate = self
             popover.contentSize = NSSize(width: 320, height: lastPopoverHeight)
             let root = MenuContentView(model: model, handlers: makeHandlers()) { [weak self] height in

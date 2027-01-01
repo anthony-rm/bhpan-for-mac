@@ -29,24 +29,25 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             AppBackdrop()
-            HStack(spacing: DesignSpacing.wide) {
+            HStack(spacing: DesignSpacing.large) {
                 sidebar
                 detail
             }
             .padding(.top, DesignSpacing.chromeTop)
-            .padding(.horizontal, DesignSpacing.windowEdge)
-            .padding(.bottom, DesignSpacing.windowBottom)
+            .padding(.horizontal, DesignSpacing.xl)
+            .padding(.bottom, DesignSpacing.xl)
             if model.uploadDropTargeted {
                 RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
                     .strokeBorder(AppTheme.brand, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
                     .background(AppTheme.brand.opacity(0.06),
                                 in: RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous))
                     .overlay(alignment: .center) {
-                        VStack(spacing: DesignSpacing.base) {
+                        VStack(spacing: DesignSpacing.small) {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 30))
                                 .foregroundStyle(AppTheme.brand)
@@ -55,12 +56,14 @@ struct SettingsView: View {
                                 .font(.headline)
                         }
                     }
-                    .padding(DesignSpacing.windowEdge)
+                    .padding(DesignSpacing.xl)
                     .allowsHitTesting(false)
+                    .transition(.opacity)
             }
         }
         .frame(minWidth: 900, minHeight: 620)
         .tint(AppTheme.brand)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.uploadDropTargeted)
         .dropDestination(for: URL.self) { urls, _ in
             guard model.session != nil, !urls.isEmpty else { return false }
             model.enqueueUploads(urls)
@@ -142,7 +145,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: DesignSpacing.tight) {
             HStack(spacing: DesignSpacing.medium) {
                 AppIconMark(size: DesignSize.headerTile)
-                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                     Text("bhpan")
                         .font(.headline)
                     Text(accountName)
@@ -152,7 +155,7 @@ struct SettingsView: View {
                         .truncationMode(.middle)
                 }
             }
-            .padding(.horizontal, DesignSpacing.compact)
+            .padding(.horizontal, DesignSpacing.tight)
             .padding(.top, DesignSpacing.tight)
             .padding(.bottom, DesignSpacing.medium)
 
@@ -166,7 +169,7 @@ struct SettingsView: View {
                 .font(.caption2)
                 .monospacedDigit()
                 .foregroundStyle(.tertiary)
-                .padding(.horizontal, DesignSpacing.base)
+                .padding(.horizontal, DesignSpacing.small)
         }
         .padding(DesignSpacing.medium)
         .frame(width: 190)
@@ -180,7 +183,7 @@ struct SettingsView: View {
         return Button {
             model.settingsSection = section
         } label: {
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Image(systemName: section.systemName)
                     .font(.system(size: DesignSize.glyphSmall, weight: .medium))
                     .frame(width: DesignSize.sidebarGlyph)
@@ -194,18 +197,20 @@ struct SettingsView: View {
                         .font(.caption2.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(selected ? AppTheme.brand : Color.secondary)
-                        .padding(.horizontal, DesignSpacing.compact)
-                        .padding(.vertical, DesignSpacing.hairline)
+                        .padding(.horizontal, DesignSpacing.tight)
+                        .padding(.vertical, DesignSpacing.hair)
                         .background(selected ? DesignPalette.brandTint : DesignPalette.chip, in: Capsule())
                 }
             }
-            .padding(.horizontal, DesignSpacing.base)
-            .padding(.vertical, DesignSpacing.compact)
+            .padding(.horizontal, DesignSpacing.small)
+            .padding(.vertical, DesignSpacing.tight)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .foregroundStyle(selected ? AppTheme.brand : Color.primary)
+            .nativeHoverHighlight(cornerRadius: DesignRadius.small)
             .background(selected ? DesignPalette.brandTint : Color.clear,
-                        in: RoundedRectangle(cornerRadius: DesignRadius.row, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: DesignRadius.small, style: .continuous))
+            .animation(reduceMotion ? nil : DesignMotion.quick, value: selected)
         }
         .buttonStyle(.plain)
     }
@@ -213,23 +218,35 @@ struct SettingsView: View {
     // MARK: - Detail
 
     private var detail: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             PageHeader(title: model.settingsSection.title) {
                 headerTrailing
             }
             ScrollView {
                 sectionContent
+                    .id(model.settingsSection)
+                    .transition(sectionTransition)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, DesignSpacing.compact)
+                    .padding(.bottom, DesignSpacing.tight)
             }
+            .animation(reduceMotion ? nil : DesignMotion.standard, value: model.settingsSection)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var sectionTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .opacity.combined(with: .scale(scale: 0.985, anchor: .topLeading)),
+                removal: .opacity
+            )
     }
 
     @ViewBuilder private var headerTrailing: some View {
         switch model.settingsSection {
         case .overview:
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 if let message = model.lastRefreshMessage {
                     Text(message)
                         .font(.caption)
@@ -290,25 +307,28 @@ struct SettingsView: View {
     // MARK: - Overview
 
     private var overviewContent: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             if model.session != nil && !model.domainEnabled && !model.finderBannerDismissed {
                 finderSetupBanner
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
             accountCard
             finderCard
             storageCard
         }
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.domainEnabled)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.finderBannerDismissed)
     }
 
     private var finderSetupBanner: some View {
-        HStack(spacing: DesignSpacing.base) {
+        HStack(spacing: DesignSpacing.small) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(AppTheme.warn)
             Text(L10n.t("访达中尚未显示北航云盘。",
                         "bhpan is not showing in Finder yet.",
                         "bhpan n’apparaît pas encore dans le Finder."))
                 .font(.callout)
-            Spacer(minLength: DesignSpacing.base)
+            Spacer(minLength: DesignSpacing.small)
             Button(L10n.t("配置", "Set Up", "Configurer")) {
                 model.relaunchFinderSetup()
             }
@@ -320,7 +340,7 @@ struct SettingsView: View {
             .nativeButton()
             .controlSize(.small)
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
@@ -336,39 +356,46 @@ struct SettingsView: View {
                         .truncationMode(.middle)
                     accountStatusPill
                 }
-                Spacer(minLength: DesignSpacing.base)
+                Spacer(minLength: DesignSpacing.small)
                 Button(L10n.t("退出登录", "Sign out")) {
                     model.logout()
                 }
                 .nativeButton()
             }
             if let quota = model.quota, quota.allocated > 0 {
-                VStack(alignment: .leading, spacing: DesignSpacing.base) {
-                    HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.compact) {
+                VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.tight) {
                         Text(Fmt.bytes(quota.used))
                             .font(.title2.weight(.semibold))
                             .monospacedDigit()
+                            .nativeNumericTextTransition()
                         Text("/ \(Fmt.bytes(quota.allocated))")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
-                        Spacer(minLength: DesignSpacing.base)
+                        Spacer(minLength: DesignSpacing.small)
                         Text(Fmt.percent(quota.fraction))
                             .font(.callout.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(AppTheme.brand)
+                            .nativeNumericTextTransition()
                     }
                     QuotaBar(fraction: quota.fraction)
                 }
+                .animation(reduceMotion ? nil : DesignMotion.tint, value: quota.used)
             }
             if model.activity.active.isEmpty, let recent = model.activity.recent.first {
                 latestTransferLine(recent)
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
-        .animation(.easeOut(duration: 0.2), value: model.activity.recent.first?.id)
+        .animation(reduceMotion ? nil : DesignMotion.settle, value: model.activity.recent.first?.id)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.activity.active.count)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.pendingUploadCount)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.sessionExpired)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.lastError != nil)
     }
 
     @ViewBuilder private var accountStatusPill: some View {
@@ -400,7 +427,7 @@ struct SettingsView: View {
         let cancelled = record.cancelled == true
         let ok = record.ok == true
         let color: Color = cancelled ? AppTheme.warn : (ok ? AppTheme.good : DesignPalette.danger)
-        return HStack(spacing: DesignSpacing.compact) {
+        return HStack(spacing: DesignSpacing.tight) {
             Image(systemName: cancelled ? "slash.circle.fill" : (ok ? "checkmark.circle.fill" : "xmark.circle.fill"))
                 .foregroundStyle(color)
             Text("\(transferStateText(record)) · \(record.name)")
@@ -465,10 +492,10 @@ struct SettingsView: View {
                 IconTile(systemName: model.domainEnabled ? "folder.fill" : "folder",
                          tint: model.domainEnabled ? AppTheme.good : AppTheme.warn,
                          size: DesignSize.headerTile)
-                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                     Text(L10n.t("Finder 位置", "Finder location"))
                         .font(.headline)
-                    HStack(spacing: DesignSpacing.compact) {
+                    HStack(spacing: DesignSpacing.tight) {
                         Circle()
                             .fill(model.domainEnabled ? AppTheme.good : AppTheme.warn)
                             .frame(width: DesignSize.statusDot, height: DesignSize.statusDot)
@@ -479,7 +506,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: DesignSpacing.base)
+                Spacer(minLength: DesignSpacing.small)
                 if !model.domainEnabled {
                     Button(L10n.t("打开系统设置", "Open System Settings")) {
                         model.openExtensionsSettings()
@@ -500,7 +527,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.domainEnabled && model.sidebarCloudStorageVisible == false {
-                HStack(spacing: DesignSpacing.base) {
+                HStack(spacing: DesignSpacing.small) {
                     Image(systemName: "sidebar.left")
                         .foregroundStyle(AppTheme.warn)
                     Text(L10n.t("访达侧边栏的「云存储」分组未开启，位置不会出现在侧边栏。",
@@ -508,18 +535,21 @@ struct SettingsView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: DesignSpacing.base)
+                    Spacer(minLength: DesignSpacing.small)
                     Button(L10n.t("在访达侧边栏中显示", "Show in Finder Sidebar")) {
                         model.enableFinderSidebarDisplay()
                     }
                     .nativeButton()
                     .controlSize(.small)
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.domainEnabled)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.sidebarCloudStorageVisible)
     }
 
     private var storageCard: some View {
@@ -528,7 +558,7 @@ struct SettingsView: View {
                 IconTile(systemName: "internaldrive.fill", tint: AppTheme.brand, size: DesignSize.headerTile)
                 Text(L10n.t("存储", "Storage"))
                     .font(.headline)
-                Spacer(minLength: DesignSpacing.base)
+                Spacer(minLength: DesignSpacing.small)
                 if let message = model.cacheClearMessage {
                     Text(message)
                         .font(.callout)
@@ -548,22 +578,26 @@ struct SettingsView: View {
                     StatTile(title: L10n.t("已索引条目", "Indexed entries"), value: "\(stats.records)")
                     StatTile(title: L10n.t("元数据缓存", "Metadata cache"), value: Fmt.bytes(stats.metadataBytes))
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
-                HStack(spacing: DesignSpacing.compact) {
+                HStack(spacing: DesignSpacing.tight) {
                     ProgressView().controlSize(.small)
                     Text(L10n.t("正在统计…", "Measuring…"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+                .transition(.opacity)
             }
             if let free = model.diskFree, let total = model.diskTotal, total > 0 {
                 InfoRow(title: L10n.t("磁盘可用", "Disk free"),
                         value: "\(Fmt.bytes(free)) / \(Fmt.bytes(total))")
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
+        .animation(reduceMotion ? nil : DesignMotion.settle, value: model.cacheStats)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.cacheClearMessage)
     }
 
     // MARK: - Transfers
@@ -572,7 +606,7 @@ struct SettingsView: View {
         let active = model.activity.active
         let filteredRecent = model.activity.recent.filter { model.transferHistoryFilter.matches($0) }
         let recent = Array(filteredRecent.prefix(20))
-        return VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        return VStack(alignment: .leading, spacing: DesignSpacing.large) {
             uploadCard
             if active.isEmpty && model.activity.recent.isEmpty && model.conflictCopies.isEmpty {
                 EmptyState(systemName: "checkmark.circle",
@@ -582,28 +616,30 @@ struct SettingsView: View {
             } else {
                 if !active.isEmpty {
                     VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-                        HStack(spacing: DesignSpacing.base) {
+                        HStack(spacing: DesignSpacing.small) {
                             Text(L10n.t("正在传输", "Transferring"))
                                 .font(.headline)
                             CountBadge(text: "\(active.count)")
                             Spacer()
                         }
-                        VStack(spacing: DesignSpacing.base) {
+                        VStack(spacing: DesignSpacing.small) {
                             ForEach(Array(active.enumerated()), id: \.element.id) { index, record in
                                 activeTransferRow(record)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
                                 if index < active.count - 1 {
-                                    Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                                    Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.small)
                                 }
                             }
                         }
+                        .animation(reduceMotion ? nil : DesignMotion.standard, value: active.map(\.id))
                     }
-                    .padding(DesignSpacing.wide)
+                    .padding(DesignSpacing.large)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .nativeGlassCard(cornerRadius: DesignRadius.card)
                 }
                 if !model.activity.recent.isEmpty {
                     VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-                        HStack(spacing: DesignSpacing.base) {
+                        HStack(spacing: DesignSpacing.small) {
                             Text(L10n.t("最近传输", "Recent"))
                                 .font(.headline)
                             CountBadge(text: "\(filteredRecent.count)")
@@ -629,37 +665,44 @@ struct SettingsView: View {
                             Text(L10n.t("没有匹配的记录", "No matching transfers"))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
-                                .padding(.vertical, DesignSpacing.base)
+                                .padding(.vertical, DesignSpacing.small)
+                                .transition(.opacity)
                         } else {
                             VStack(spacing: 0) {
                                 ForEach(Array(recent.enumerated()), id: \.element.id) { index, record in
                                     recentTransferRow(record)
+                                        .transition(.opacity.combined(with: .move(edge: .top)))
                                     if index < recent.count - 1 {
-                                        Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                                        Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.small)
                                     }
                                 }
                             }
+                            .animation(reduceMotion ? nil : DesignMotion.settle, value: recent.map(\.id))
                         }
                     }
-                    .padding(DesignSpacing.wide)
+                    .padding(DesignSpacing.large)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .nativeGlassCard(cornerRadius: DesignRadius.card)
+                    .animation(reduceMotion ? nil : DesignMotion.fade, value: model.transferHistoryFilter)
                 }
             }
             if !model.conflictCopies.isEmpty || model.conflictMessage != nil {
                 conflictCopiesCard
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.conflictCopies.map(\.id))
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.conflictMessage)
     }
 
     private var uploadCard: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.medium) {
             HStack(spacing: DesignSpacing.medium) {
                 IconTile(systemName: "arrow.up.circle.fill", tint: AppTheme.good, size: DesignSize.headerTile)
-                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                     Text(L10n.t("发送文件", "Send files"))
                         .font(.headline)
-                    HStack(spacing: DesignSpacing.compact) {
+                    HStack(spacing: DesignSpacing.tight) {
                         Text(L10n.t("目标", "To"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -680,7 +723,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                Spacer(minLength: DesignSpacing.base)
+                Spacer(minLength: DesignSpacing.small)
                 Button(L10n.t("选择文件…", "Files…")) {
                     model.chooseAndUpload()
                 }
@@ -691,7 +734,7 @@ struct SettingsView: View {
                 .nativeButton()
             }
             if !model.uploadQueue.isEmpty {
-                HStack(spacing: DesignSpacing.base) {
+                HStack(spacing: DesignSpacing.small) {
                     Text(L10n.t("发送队列", "Upload queue"))
                         .font(.subheadline.weight(.semibold))
                     CountBadge(text: "\(model.uploadQueue.count)")
@@ -725,30 +768,31 @@ struct SettingsView: View {
                     ForEach(Array(model.uploadQueue.enumerated()), id: \.element.id) { index, item in
                         uploadQueueRow(item)
                         if index < model.uploadQueue.count - 1 {
-                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.small)
                         }
                     }
                 }
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
-        .animation(.easeOut(duration: 0.2), value: model.uploadQueue)
+        .animation(reduceMotion ? nil : DesignMotion.standard, value: model.uploadQueue)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.uploadQueuePaused)
     }
 
     private func uploadQueueRow(_ item: UploadQueueItem) -> some View {
         let waiting = item.state == .waiting
-        return HStack(spacing: DesignSpacing.base) {
+        return HStack(spacing: DesignSpacing.small) {
             Image(systemName: queueIcon(item.state))
                 .font(.system(size: DesignSize.glyphMedium))
                 .foregroundStyle(queueColor(item.state))
                 .frame(width: DesignSize.rowIcon)
-            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                 Text(item.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: DesignSpacing.compact) {
+                HStack(spacing: DesignSpacing.tight) {
                     Text(queueStateText(item))
                         .foregroundStyle(queueStateIsError(item.state) ? DesignPalette.danger : .secondary)
                         .lineLimit(1)
@@ -764,9 +808,10 @@ struct SettingsView: View {
                     ProgressView(value: min(Double(item.bytesDone), Double(item.size)), total: Double(item.size))
                         .progressViewStyle(.linear)
                         .frame(maxWidth: 240)
+                        .animation(reduceMotion ? nil : DesignMotion.tint, value: item.bytesDone)
                 }
             }
-            Spacer(minLength: DesignSpacing.base)
+            Spacer(minLength: DesignSpacing.small)
             if waiting {
                 Button {
                     model.moveQueueItem(item.id, up: true)
@@ -813,7 +858,7 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
-        .padding(.vertical, DesignSpacing.base)
+        .padding(.vertical, DesignSpacing.small)
     }
 
     private func queueIcon(_ state: UploadItemState) -> String {
@@ -856,7 +901,7 @@ struct SettingsView: View {
 
     private var conflictCopiesCard: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Text(L10n.t("冲突副本", "Conflict copies"))
                     .font(.headline)
                 CountBadge(text: "\(model.conflictCopies.count)")
@@ -877,11 +922,11 @@ struct SettingsView: View {
             if !model.conflictCopies.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(model.conflictCopies.prefix(8).enumerated()), id: \.element.id) { index, record in
-                        HStack(spacing: DesignSpacing.base) {
+                        HStack(spacing: DesignSpacing.small) {
                             Image(systemName: "doc.on.doc")
                                 .foregroundStyle(AppTheme.warn)
                                 .frame(width: DesignSize.rowIcon)
-                            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                                 Text(record.name)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -893,7 +938,7 @@ struct SettingsView: View {
                                         .truncationMode(.middle)
                                 }
                             }
-                            Spacer(minLength: DesignSpacing.base)
+                            Spacer(minLength: DesignSpacing.small)
                             if model.conflictBusyID == record.id {
                                 ProgressView().controlSize(.small)
                             } else {
@@ -914,26 +959,26 @@ struct SettingsView: View {
                                 .controlSize(.small)
                             }
                         }
-                        .padding(.vertical, DesignSpacing.base)
+                        .padding(.vertical, DesignSpacing.small)
                         if index < min(model.conflictCopies.count, 8) - 1 {
-                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.small)
                         }
                     }
                 }
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
 
     private func activeTransferRow(_ record: TransferRecord) -> some View {
-        HStack(spacing: DesignSpacing.base) {
+        HStack(spacing: DesignSpacing.small) {
             Image(systemName: record.kind == .download ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
                 .font(.system(size: DesignSize.glyphLarge))
                 .foregroundStyle(record.kind == .download ? AppTheme.brand : AppTheme.good)
                 .frame(width: DesignSize.rowIcon)
-            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                 Text(record.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -949,17 +994,19 @@ struct SettingsView: View {
                         .monospacedDigit()
                 }
             }
-            Spacer(minLength: DesignSpacing.base)
+            Spacer(minLength: DesignSpacing.small)
             if let done = record.bytesDone, record.size > 0 {
                 ProgressView(value: min(Double(done), Double(record.size)), total: Double(record.size))
                     .frame(width: DesignSize.progressBar)
+                    .animation(reduceMotion ? nil : DesignMotion.tint, value: done)
                 Text(Fmt.percent(min(1, Double(done) / Double(record.size))))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .nativeNumericTextTransition()
             }
             if model.cancellingTransferIDs.contains(record.id) {
-                HStack(spacing: DesignSpacing.compact) {
+                HStack(spacing: DesignSpacing.tight) {
                     ProgressView().controlSize(.small)
                     Text(L10n.t("取消中…", "Cancelling…"))
                         .font(.callout)
@@ -973,23 +1020,23 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
-        .padding(.vertical, DesignSpacing.hairline)
+        .padding(.vertical, DesignSpacing.hair)
     }
 
     private func recentTransferRow(_ record: TransferRecord) -> some View {
         let cancelled = record.cancelled == true
         let ok = record.ok == true
         let ended = record.endedDate ?? record.startedDate
-        return HStack(spacing: DesignSpacing.base) {
+        return HStack(spacing: DesignSpacing.small) {
             Image(systemName: record.kind == .download ? "arrow.down.circle" : "arrow.up.circle")
                 .font(.system(size: DesignSize.glyphMedium))
                 .foregroundStyle(AppTheme.brand)
                 .frame(width: DesignSize.rowIcon)
-            VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+            VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                 Text(record.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: DesignSpacing.compact) {
+                HStack(spacing: DesignSpacing.tight) {
                     Image(systemName: cancelled ? "slash.circle" : (ok ? "checkmark.circle.fill" : "xmark.circle.fill"))
                         .foregroundStyle(cancelled ? AppTheme.warn : (ok ? AppTheme.good : DesignPalette.danger))
                     Text(transferStateText(record))
@@ -1005,7 +1052,7 @@ struct SettingsView: View {
                 }
                 .font(.caption)
             }
-            Spacer(minLength: DesignSpacing.base)
+            Spacer(minLength: DesignSpacing.small)
             if record.size > 0 {
                 Text(Fmt.bytes(record.size))
                     .font(.caption)
@@ -1037,14 +1084,14 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
-        .padding(.vertical, DesignSpacing.base)
+        .padding(.vertical, DesignSpacing.small)
         .help(Fmt.dateTime(ended))
     }
 
     // MARK: - Offline & Favorites
 
     private var offlineContent: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             offlineCard
             favoritesCard
         }
@@ -1054,7 +1101,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: DesignSpacing.medium) {
             HStack(spacing: DesignSpacing.medium) {
                 IconTile(systemName: "arrow.down.circle.fill", tint: AppTheme.brand, size: DesignSize.headerTile)
-                VStack(alignment: .leading, spacing: DesignSpacing.hairline) {
+                VStack(alignment: .leading, spacing: DesignSpacing.hair) {
                     Text(L10n.t("离线内容", "Offline"))
                         .font(.headline)
                     if !model.pins.isEmpty {
@@ -1064,7 +1111,7 @@ struct SettingsView: View {
                             .monospacedDigit()
                     }
                 }
-                Spacer(minLength: DesignSpacing.base)
+                Spacer(minLength: DesignSpacing.small)
                 Button(L10n.t("在 Finder 中选择离线内容…", "Choose Offline Items in Finder…")) {
                     model.openFinderLocation()
                 }
@@ -1077,14 +1124,14 @@ struct SettingsView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(model.pins.enumerated()), id: \.element.id) { index, pin in
-                        HStack(spacing: DesignSpacing.base) {
+                        HStack(spacing: DesignSpacing.small) {
                             Image(systemName: pin.isDir ? "folder.fill" : "doc.fill")
                                 .foregroundStyle(AppTheme.brand)
                                 .frame(width: DesignSize.rowIcon)
                             Text(pin.name)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                            Spacer(minLength: DesignSpacing.base)
+                            Spacer(minLength: DesignSpacing.small)
                             Button(L10n.t("显示", "Show")) {
                                 model.revealPin(pin)
                             }
@@ -1096,15 +1143,15 @@ struct SettingsView: View {
                             .nativeButton()
                             .controlSize(.small)
                         }
-                        .padding(.vertical, DesignSpacing.base)
+                        .padding(.vertical, DesignSpacing.small)
                         if index < model.pins.count - 1 {
-                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.small)
                         }
                     }
                 }
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
@@ -1127,7 +1174,7 @@ struct SettingsView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(model.favorites.enumerated()), id: \.element.id) { index, item in
-                        HStack(spacing: DesignSpacing.base) {
+                        HStack(spacing: DesignSpacing.small) {
                             Image(systemName: item.isDir ? "folder.fill" : "doc.fill")
                                 .foregroundStyle(AppTheme.brand)
                                 .frame(width: DesignSize.rowIcon)
@@ -1138,22 +1185,22 @@ struct SettingsView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(L10n.t("在 Finder 中显示", "Reveal in Finder"))
-                            Spacer(minLength: DesignSpacing.base)
+                            Spacer(minLength: DesignSpacing.small)
                             Button(L10n.t("移除", "Remove")) {
                                 model.removeFavorite(item)
                             }
                             .nativeButton()
                             .controlSize(.small)
                         }
-                        .padding(.vertical, DesignSpacing.base)
+                        .padding(.vertical, DesignSpacing.small)
                         if index < model.favorites.count - 1 {
-                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.base)
+                            Divider().padding(.leading, DesignSize.rowIcon + DesignSpacing.small)
                         }
                     }
                 }
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
@@ -1161,7 +1208,7 @@ struct SettingsView: View {
     // MARK: - Advanced
 
     private var advancedContent: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.wide) {
+        VStack(alignment: .leading, spacing: DesignSpacing.large) {
             behaviorCard
             mirrorCard
             diagnosticsCard
@@ -1178,7 +1225,7 @@ struct SettingsView: View {
                     .font(.headline)
                 Spacer()
             }
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Text(L10n.t("全局快捷键（打开/关闭菜单）", "Global hotkey (toggle menu)"))
                 Spacer()
                 Picker("", selection: Binding(get: { model.config.hotkey }, set: { model.setHotkey($0) })) {
@@ -1205,7 +1252,7 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
@@ -1218,7 +1265,7 @@ struct SettingsView: View {
                     .font(.headline)
                 Spacer()
                 if let running = model.runningDiagnostic {
-                    HStack(spacing: DesignSpacing.compact) {
+                    HStack(spacing: DesignSpacing.tight) {
                         ProgressView().controlSize(.small)
                         Text(running)
                             .font(.callout)
@@ -1226,7 +1273,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Button(L10n.t("测试连接", "Test Connection")) {
                     model.runConnectionTest()
                 }
@@ -1247,9 +1294,9 @@ struct SettingsView: View {
                 .disabled(model.runningDiagnostic != nil)
             }
             if !model.diagnostics.isEmpty {
-                VStack(alignment: .leading, spacing: DesignSpacing.compact) {
+                VStack(alignment: .leading, spacing: DesignSpacing.tight) {
                     ForEach(model.diagnostics.prefix(4)) { result in
-                        HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.compact) {
+                        HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.tight) {
                             Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
                                 .foregroundStyle(result.ok ? AppTheme.good : DesignPalette.danger)
                             Text(result.title)
@@ -1265,13 +1312,17 @@ struct SettingsView: View {
                                 .foregroundStyle(.tertiary)
                                 .monospacedDigit()
                         }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
+                .animation(reduceMotion ? nil : DesignMotion.settle, value: model.diagnostics)
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.runningDiagnostic)
+        .animation(reduceMotion ? nil : DesignMotion.fade, value: model.diagnosticsMessage)
     }
 
     private var mirrorCard: some View {
@@ -1287,7 +1338,7 @@ struct SettingsView: View {
             }
             .toggleStyle(.checkbox)
             if model.config.mirrorEnabled {
-                HStack(spacing: DesignSpacing.base) {
+                HStack(spacing: DesignSpacing.small) {
                     TextField(L10n.t("本地文件夹", "Local folder"), text: $model.localRootText)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { model.setLocalRoot(model.localRootText) }
@@ -1302,7 +1353,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
@@ -1324,7 +1375,7 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: 320)
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
@@ -1342,7 +1393,7 @@ struct SettingsView: View {
                 InfoRow(title: L10n.t("登录令牌有效至", "Session valid until"),
                         value: Fmt.dateTime(session.expiresAt))
             }
-            HStack(spacing: DesignSpacing.base) {
+            HStack(spacing: DesignSpacing.small) {
                 Button(L10n.t("导出诊断报告", "Export Diagnostics")) {
                     model.exportDiagnostics()
                 }
@@ -1355,7 +1406,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(DesignSpacing.wide)
+        .padding(DesignSpacing.large)
         .frame(maxWidth: .infinity, alignment: .leading)
         .nativeGlassCard(cornerRadius: DesignRadius.card)
     }
