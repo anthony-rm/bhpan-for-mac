@@ -15,6 +15,9 @@ struct MenuHandlers {
 struct MenuContentView: View {
     @ObservedObject var model: AppModel
     let handlers: MenuHandlers
+    @ObservedObject var metrics: MenuMetrics = MenuMetrics()
+    var onHeightChange: ((CGFloat) -> Void)?
+    private let maxScrollHeight: CGFloat = 520
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,8 +36,12 @@ struct MenuContentView: View {
                     actionsSection
                 }
                 .padding(DesignSpacing.wide)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: MenuScrollHeightKey.self, value: proxy.size.height)
+                })
             }
-            .frame(maxHeight: 430)
+            .frame(height: min(max(metrics.scrollHeight, 1), maxScrollHeight))
+            .onPreferenceChange(MenuScrollHeightKey.self) { metrics.scrollHeight = $0 }
             Divider()
             Button {
                 handlers.quit()
@@ -42,7 +49,7 @@ struct MenuContentView: View {
                 HStack(spacing: DesignSpacing.base) {
                     Image(systemName: "power")
                         .frame(width: DesignSize.sidebarGlyph)
-                    Text(L10n.t("退出 bhpan", "Quit bhpan"))
+                    Text(L10n.t("退出 bhpan", "Quit bhpan", "Quitter bhpan"))
                     Spacer()
                 }
                 .padding(.horizontal, DesignSpacing.wide)
@@ -52,6 +59,12 @@ struct MenuContentView: View {
             .buttonStyle(.plain)
         }
         .frame(width: 320)
+        .background(GeometryReader { proxy in
+            Color.clear.preference(key: MenuTotalHeightKey.self, value: proxy.size.height)
+        })
+        .onPreferenceChange(MenuTotalHeightKey.self) { height in
+            onHeightChange?(height)
+        }
     }
 
     private var header: some View {
@@ -444,6 +457,24 @@ struct MenuContentView: View {
         case .failed(let message): return message
         case .cancelled: return L10n.t("已取消", "Cancelled")
         }
+    }
+}
+
+final class MenuMetrics: ObservableObject {
+    @Published var scrollHeight: CGFloat = 0
+}
+
+private struct MenuScrollHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct MenuTotalHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 

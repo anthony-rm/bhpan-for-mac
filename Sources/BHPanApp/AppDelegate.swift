@@ -4,10 +4,11 @@ import UserNotifications
 import BHPanCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSPopoverDelegate {
     let model = AppModel()
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
+    private var lastPopoverHeight: CGFloat = 220
     private let hotkey = GlobalHotkey()
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -100,11 +101,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if popover.contentViewController == nil {
             popover.behavior = .transient
             popover.animates = true
-            popover.contentSize = NSSize(width: 320, height: 480)
-            popover.contentViewController = NSHostingController(rootView: MenuContentView(model: model, handlers: makeHandlers()))
+            popover.delegate = self
+            popover.contentSize = NSSize(width: 320, height: lastPopoverHeight)
+            let root = MenuContentView(model: model, handlers: makeHandlers()) { [weak self] height in
+                guard let self else { return }
+                let clamped = max(160, min(height, 600))
+                self.lastPopoverHeight = clamped
+                if abs(self.popover.contentSize.height - clamped) > 0.5 {
+                    self.popover.contentSize = NSSize(width: 320, height: clamped)
+                }
+            }
+            let controller = NSHostingController(rootView: root)
+            controller.sizingOptions = []
+            popover.contentViewController = controller
         }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popover.contentViewController = nil
     }
 
     private func makeHandlers() -> MenuHandlers {
