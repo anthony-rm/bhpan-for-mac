@@ -2,6 +2,30 @@
 
 Notable changes to bhpan-for-mac, newest first. Versions are SemVer; every release also has notes on GitHub Releases.
 
+## [0.12.0] - 2027-01-01
+
+### Added
+
+- **Upload resume:** multipart uploads checkpoint `uploadid`/`docid`/`rev` and per-part ETags; retries and restarts after a crash resume missing parts, restart once if the server session is gone, and abort cleanly on real cancel.
+- **Upload queue:** choose the destination library, drag and drop files/folders onto Settings, reorder waiting items, pause/resume, cancel/retry/remove, **Pause All** (interrupts the active upload while keeping its checkpoint) and **Clear Queue**.
+- **Live popover:** SwiftUI status panel with quota, active transfers, queue, last transfer actions, favorites, pins and quick actions; adaptive height; status icon progress ring and completion flash.
+- **Guided onboarding:** four resumable steps (Welcome, Sign in, Finder, Ready), cancellable browser login, remembered student ID, Finder check button, greyed-switch hint, Later + Overview banner, 1 MB upload test, and relaunch from Settings.
+- **Conflict-copy actions:** Open Both, Replace Original and Delete Copy with confirmation alerts.
+- **French:** System / 中文 / English / Français with a full French fallback dictionary and explicit translations for interpolated core messages.
+- **Diagnostics and hotkey:** connection, 1 MB upload and Finder-extension tests; global hotkey presets (⌥⌘B, ⌥⌘Space, ⌃⌘B, off).
+- **Transfer feedback:** error details in history, history filter and clear, debounced batch notifications, optional completion sound, Sync Now, search download button.
+
+### Changed
+
+- Adopted the shared Lightfast design system (radius/spacing/motion tokens, system-accent chrome, tint-aware glass surfaces, hover highlights) and added reduce-motion-gated animations across settings, onboarding, popover and auxiliary windows.
+- Multipart uploads sign part URLs in bounded batches (16) and upload 3 parts concurrently with retries and re-signing on 401/403.
+
+### Fixed
+
+- Large uploads no longer fail after the pre-signed part URLs expire; previously all part URLs were requested up front and later parts received 403.
+- Status popover no longer leaves empty space below its content.
+- `ActivityStore` no longer prunes an active transfer while it is still making progress.
+
 ## [0.11.1] - 2026-12-26
 
 ### Fixed
